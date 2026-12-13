@@ -150,6 +150,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    const activeUserId = user?.id;
+    void api.logoutUser(activeUserId);
     setUser(null);
     localStorage.removeItem(CURRENT_USER_SESSION_KEY);
     setError(null);

@@ -72,8 +72,8 @@ async function runTests() {
       fullName: 'Attacker Wannabe',
       staffId: 'STAFF-999',
       email: 'attacker@outside.com',
-      password: 'password123',
-      confirmPassword: 'password123',
+      password: 'Password@2026',
+      confirmPassword: 'Password@2026',
       requestedRole: 'admin',
       departmentId: 'dept-cse',
       designation: 'Hacker',
@@ -97,14 +97,14 @@ async function runTests() {
 
   console.log('\n--- TEST GROUP 5: Mandatory Password Change on First Login (Req 9) ---');
 
-  // 7. Reject new password < 6 characters
+  // 7. Reject new password violating 12-char security policy
   let shortPassBlocked = false;
   try {
     Engine.changePassword(bootstrapped.id, TEST_TEMP_PASS, 'short');
   } catch (err) {
-    shortPassBlocked = err.message.includes('at least 6 characters');
+    shortPassBlocked = err.message.includes('Minimum 12 characters');
   }
-  check('New password < 6 characters is rejected', shortPassBlocked);
+  check('New password < 12 characters is rejected', shortPassBlocked);
 
   // 8. Reject new password identical to temporary password
   let samePassBlocked = false;

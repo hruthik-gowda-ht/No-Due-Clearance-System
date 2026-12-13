@@ -1,18 +1,30 @@
 // ==============================================================================
+// CAUVERY INSTITUTE OF TECHNOLOGY (Affiliated to VTU)
 // COLLEGE NO-DUE CLEARANCE MANAGEMENT SYSTEM
-// PaymentEvidenceModal Component (Section 4.2 & 13, Step 5)
-// Faculty review and confirmation/rejection of payment screenshot evidence
+// PaymentEvidenceModal Component (Authorized Department Reviewer Inspection)
 // ==============================================================================
 
 import React, { useState } from 'react';
-import { PaymentSubmission } from '../types/database';
-import { CheckCircle2, XCircle, X, ZoomIn, AlertTriangle, ShieldCheck, User } from 'lucide-react';
+import { PaymentSubmission, formatPaymentStatusLabel } from '../types/database';
+import {
+  CheckCircle2,
+  XCircle,
+  X,
+  ZoomIn,
+  AlertTriangle,
+  ShieldCheck,
+  User,
+  Building2,
+  Hash,
+} from 'lucide-react';
 
 interface PaymentEvidenceModalProps {
   isOpen: boolean;
   onClose: () => void;
   submission: PaymentSubmission;
-  facultyId: string;
+  facultyId?: string;
+  reviewerId?: string;
+  reviewerLabel?: string;
   onSuccess: () => void;
   onSubmit: (params: {
     submissionId: string;
@@ -27,6 +39,8 @@ export const PaymentEvidenceModal: React.FC<PaymentEvidenceModalProps> = ({
   onClose,
   submission,
   facultyId,
+  reviewerId,
+  reviewerLabel = 'Authorized Department Payment Review',
   onSuccess,
   onSubmit,
 }) => {
@@ -37,9 +51,11 @@ export const PaymentEvidenceModal: React.FC<PaymentEvidenceModalProps> = ({
 
   if (!isOpen) return null;
 
+  const effectiveReviewerId = reviewerId || facultyId || '';
+
   const handleAction = async (confirm: boolean) => {
     if (!confirm && (!remarks || !remarks.trim())) {
-      setError('Please provide a reason when rejecting payment evidence.');
+      setError('A rejection reason is mandatory when rejecting payment evidence.');
       return;
     }
 
@@ -48,9 +64,9 @@ export const PaymentEvidenceModal: React.FC<PaymentEvidenceModalProps> = ({
       setError(null);
       await onSubmit({
         submissionId: submission.id,
-        facultyId,
+        facultyId: effectiveReviewerId,
         confirm,
-        remarks: remarks.trim(),
+        remarks: remarks.trim() || undefined,
       });
       onSuccess();
       onClose();
@@ -70,134 +86,158 @@ export const PaymentEvidenceModal: React.FC<PaymentEvidenceModalProps> = ({
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-100">
-                Faculty Payment Verification Review
-              </h3>
+              <h3 className="text-lg font-bold text-slate-100">{reviewerLabel}</h3>
               <p className="text-xs text-slate-400">
-                Verifying student evidence for {submission.authority.toUpperCase()} clearance
+                Department: <strong className="text-slate-200">{submission.department || submission.authority.toUpperCase()}</strong> • Status:{' '}
+                <strong className="text-blue-300">{formatPaymentStatusLabel(submission.verification_status)}</strong>
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition"
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-950/40 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <div className="mb-4 p-3 rounded-xl bg-rose-950/50 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-400" />
             <span>{error}</span>
           </div>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-          {/* Left: Screenshot preview */}
-          <div className="flex flex-col items-center">
-            <div className="w-full flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                Uploaded Payment Evidence
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Uploaded Payment Screenshot Viewer (Inline, No Download Required) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Uploaded Receipt Screenshot
               </span>
               <button
                 type="button"
                 onClick={() => setIsZoomed(!isZoomed)}
                 className="text-xs text-blue-400 hover:text-blue-300 flex items-center gap-1"
               >
-                <ZoomIn className="w-3.5 h-3.5" /> {isZoomed ? 'Normal' : 'Zoom'}
+                <ZoomIn className="w-3.5 h-3.5" />
+                {isZoomed ? 'Reset Zoom' : 'Inspect Full Size'}
               </button>
             </div>
+
             <div
-              className={`w-full overflow-hidden rounded-xl border border-slate-700 bg-slate-950 flex items-center justify-center p-2 cursor-pointer transition-all ${
-                isZoomed ? 'max-h-[500px]' : 'max-h-[320px]'
+              className={`rounded-xl bg-slate-950 border border-slate-800 overflow-hidden flex items-center justify-center p-2 cursor-pointer ${
+                isZoomed ? 'max-h-[75vh] overflow-auto' : 'h-72'
               }`}
               onClick={() => setIsZoomed(!isZoomed)}
+              title="Click to toggle inline full-size inspection"
             >
-              <img
-                src={submission.screenshot_url}
-                alt="Payment Evidence"
-                className="max-h-full max-w-full object-contain rounded-lg"
-              />
+              {submission.screenshot_url ? (
+                <img
+                  src={submission.screenshot_url}
+                  alt="Uploaded Payment Screenshot"
+                  className={isZoomed ? 'max-w-none w-auto max-h-[70vh] object-contain' : 'max-h-full max-w-full object-contain'}
+                />
+              ) : (
+                <span className="text-xs text-slate-500">No image uploaded</span>
+              )}
             </div>
-            <p className="text-[11px] text-slate-500 mt-2">
-              Uploaded at: {new Date(submission.created_at).toLocaleString()}
+            <p className="text-[11px] text-slate-500">
+              Uploaded on {new Date(submission.created_at).toLocaleString()}
+              {submission.resubmission_of ? ' • Corrected Resubmission' : ''}
             </p>
           </div>
 
-          {/* Right: Submission details & decision */}
-          <div className="flex flex-col justify-between space-y-4">
-            <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-700/80 space-y-3">
-              <div className="flex items-center gap-2 pb-2 border-b border-slate-800">
-                <User className="w-4 h-4 text-blue-400" />
-                <span className="text-sm font-semibold text-slate-200">
-                  {submission.student_name}
+          {/* Payment Details & Reviewer Actions */}
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-slate-400" /> Student:
+                </span>
+                <span className="font-bold text-slate-100">
+                  {submission.student_name || 'Student'}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-slate-400">Authority:</span>
-                  <p className="font-semibold text-slate-200 uppercase">{submission.authority}</p>
-                </div>
-                <div>
-                  <span className="text-slate-400">Claimed Amount:</span>
-                  <p className="font-bold text-emerald-400 text-sm">₹ {submission.amount.toFixed(2)}</p>
-                </div>
-                <div>
-                  <span className="text-slate-400">Transaction UTR:</span>
-                  <p className="font-mono text-slate-200">
-                    {submission.transaction_reference || 'Not provided'}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-slate-400">Current Status:</span>
-                  <p className="font-semibold text-amber-400">Pending Review</p>
-                </div>
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400">USN:</span>
+                <span className="font-mono font-bold text-blue-300">
+                  {submission.student_usn || 'N/A'}
+                </span>
               </div>
-
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400 flex items-center gap-1">
+                  <Hash className="w-3.5 h-3.5 text-slate-400" /> Request ID:
+                </span>
+                <span className="font-mono font-bold text-slate-200">
+                  {submission.request_code || submission.request_id}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400 flex items-center gap-1">
+                  <Building2 className="w-3.5 h-3.5 text-slate-400" /> Department:
+                </span>
+                <span className="font-semibold text-slate-200">
+                  {submission.department || submission.authority.toUpperCase()}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400">Submitted Amount:</span>
+                <span className="font-mono text-base font-bold text-emerald-400">
+                  ₹ {submission.amount.toFixed(2)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400">UTR / Transaction Ref:</span>
+                <span className="font-mono text-slate-100 font-semibold">
+                  {submission.transaction_reference || 'Not provided'}
+                </span>
+              </div>
               {submission.student_notes && (
-                <div className="pt-2 border-t border-slate-800 text-xs">
-                  <span className="text-slate-400">Student Notes:</span>
-                  <p className="text-slate-300 italic mt-0.5">"{submission.student_notes}"</p>
+                <div className="pt-1">
+                  <span className="text-slate-400 block mb-1">Student Notes:</span>
+                  <p className="text-slate-300 italic bg-slate-800/60 p-2 rounded-lg">
+                    &quot;{submission.student_notes}&quot;
+                  </p>
                 </div>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-                Faculty Remarks / Feedback
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                Verification Remarks / Rejection Reason (Mandatory if Rejecting)
               </label>
               <textarea
                 rows={3}
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
-                placeholder="Remarks (e.g. Verified with UTR on bank statement, or Reason for rejection)..."
-                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-purple-500 placeholder:text-slate-500"
+                placeholder="e.g. UTR matched in institutional bank statement OR Screenshot does not match UTR / amount..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-blue-500 transition"
               />
             </div>
 
-            <div className="p-3 rounded-xl bg-purple-950/20 border border-purple-900/40 text-[11px] text-purple-300 leading-relaxed">
-              <strong>Workflow Note (Rule 4.2):</strong> Confirming this payment will return the {submission.authority} clearance back to <em>Pending</em> for the clearance staff to perform final review. It does NOT bypass normal clearance authority approval.
+            <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-[11px] text-amber-200/90 leading-relaxed">
+              <strong>Workflow Separation Rule:</strong> Confirming payment marks only the payment as verified. It does <strong>not</strong> automatically approve clearance or bypass attendance eligibility requirements.
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="grid grid-cols-2 gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => handleAction(false)}
                 disabled={isSubmitting}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600/80 hover:bg-rose-500 text-white transition flex items-center gap-1.5 disabled:opacity-50"
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-rose-300 bg-rose-950/40 hover:bg-rose-900/60 border border-rose-500/40 flex items-center justify-center gap-1.5 transition"
               >
-                <XCircle className="w-4 h-4" />
-                Reject Evidence
+                <XCircle className="w-4 h-4 text-rose-400" />
+                Reject Payment
               </button>
               <button
                 type="button"
                 onClick={() => handleAction(true)}
                 disabled={isSubmitting}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-900/40 transition flex items-center gap-1.5 disabled:opacity-50"
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-lg shadow-emerald-900/30 flex items-center justify-center gap-1.5 transition"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                Confirm Payment Evidence
+                Confirm Payment
               </button>
             </div>
           </div>

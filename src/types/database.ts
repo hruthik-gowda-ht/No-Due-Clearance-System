@@ -45,16 +45,19 @@ export type StageStatus =
   | 'rejected'
   | 'resubmission_required';
 
-export type AuthorityType = 'library' | 'accounts' | 'lab';
+export type AuthorityType = 'library' | 'accounts' | 'lab' | 'department' | 'academic' | 'common';
 
 export type PaymentStatus =
   | 'NOT_REQUIRED'
+  | 'PAYMENT_REQUIRED'
+  | 'AWAITING_PAYMENT'
   | 'PENDING_PAYMENT'
   | 'PENDING_REVIEW'
   | 'CONFIRMED'
   | 'REJECTED'
   | 'not_required'
   | 'required'
+  | 'awaiting_payment'
   | 'pending_payment'
   | 'pending_review'
   | 'confirmed'
@@ -63,9 +66,64 @@ export type PaymentStatus =
   | 'verified_by_faculty';
 
 export type RejectionCategoryType =
+  | 'no_assignment'
   | 'attendance_shortage'
-  | 'assignment_pending'
-  | 'other';
+  | 'other'
+  | 'assignment_pending';
+
+export const REJECTION_REASON_OPTIONS: { value: RejectionCategoryType; label: string; description: string }[] = [
+  {
+    value: 'no_assignment',
+    label: 'No Assignment',
+    description: 'Required assignments, coursework, or lab records have not been submitted.',
+  },
+  {
+    value: 'attendance_shortage',
+    label: 'Attendance Shortage',
+    description: 'Attendance requirement shortfall — triggers department fine payment workflow if enabled.',
+  },
+  {
+    value: 'other',
+    label: 'Other',
+    description: 'Specify another institutional rejection reason with mandatory explanation.',
+  },
+];
+
+export function formatRejectionCategoryLabel(category?: string): string {
+  switch ((category || '').toLowerCase()) {
+    case 'no_assignment':
+    case 'assignment_pending':
+      return 'No Assignment';
+    case 'attendance_shortage':
+      return 'Attendance Shortage';
+    case 'other':
+      return 'Other';
+    default:
+      return (category || 'Other').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+}
+
+export function formatPaymentStatusLabel(status?: string): string {
+  switch ((status || '').toUpperCase()) {
+    case 'PAYMENT_REQUIRED':
+    case 'REQUIRED':
+      return 'Payment Required';
+    case 'PENDING_PAYMENT':
+    case 'AWAITING_PAYMENT':
+      return 'Awaiting Payment';
+    case 'PENDING_REVIEW':
+    case 'SCREENSHOT_UPLOADED':
+      return 'Submitted for Verification';
+    case 'CONFIRMED':
+    case 'VERIFIED_BY_FACULTY':
+      return 'Payment Verified';
+    case 'REJECTED':
+      return 'Payment Rejected';
+    case 'NOT_REQUIRED':
+    default:
+      return 'Not Required';
+  }
+}
 
 export type HallTicketEligibility = 'NOT_ELIGIBLE' | 'ELIGIBLE';
 
@@ -87,6 +145,14 @@ export interface AcademicPeriod {
 
 export type VerificationStatus = 'PENDING' | 'VERIFIED' | 'REJECTED';
 
+export interface TeacherSubjectInput {
+  subject_id?: string;
+  subject_code?: string;
+  subject_name: string;
+  semester: number;
+  academic_year?: string;
+}
+
 export interface StaffRegistrationParams {
   fullName: string;
   staffId: string;
@@ -99,6 +165,7 @@ export interface StaffRegistrationParams {
   academicYear?: string;
   subjects?: string[];
   semester?: number;
+  subjectAssignments?: TeacherSubjectInput[];
   responsibilities?: string[];
 }
 
@@ -113,6 +180,7 @@ export interface StaffRoleRequest {
   designation: string;
   subjects?: string[];
   semester?: number;
+  subject_assignments?: TeacherSubjectInput[];
   requested_responsibilities: string[];
   status: VerificationStatus;
   reviewed_by?: string;
@@ -137,6 +205,7 @@ export interface UserProfile {
   semester?: number;
   designation?: string;
   subjects?: string[];
+  subject_assignments?: TeacherSubjectInput[];
   responsibilities?: string[];
   is_verified?: boolean;
   verification_status?: VerificationStatus;
@@ -167,6 +236,7 @@ export interface Subject {
   semester: number;
   academic_year: string;
   credits?: number;
+  is_catalog?: boolean;
   created_at: string;
 }
 
@@ -180,7 +250,21 @@ export interface StaffSubjectAssignment {
   department_id: string;
   semester: number;
   academic_year: string;
+  is_active?: boolean;
   created_at: string;
+}
+
+export interface SubjectTeacherSelection {
+  subject_id?: string;
+  subject_code?: string;
+  subject_name: string;
+  faculty_id: string;
+  faculty_name?: string;
+}
+
+export interface EligibleSubjectWithTeachers {
+  subject: Subject;
+  teachers: UserProfile[];
 }
 
 export interface StudentSubjectEnrollment {
@@ -238,8 +322,32 @@ export interface TeacherApprovalDecision {
   classes_conducted?: number;
   classes_attended?: number;
   remarks?: string;
+  rejection_category?: RejectionCategoryType;
   decided_at: string;
   created_at: string;
+}
+
+export type IndependentTeacherStatus =
+  | 'APPROVED'
+  | 'PENDING'
+  | 'REJECTED'
+  | 'CORRECTION_REQUIRED';
+
+export interface IndependentTeacherRequestSummary {
+  request_id: string;
+  faculty_id: string;
+  teacher_status: IndependentTeacherStatus;
+  is_completed_for_teacher: boolean;
+  my_subjects_total: number;
+  my_subjects_approved: number;
+  my_subjects_pending: number;
+  my_approved_subjects: string[];
+  my_pending_subjects: string[];
+  overall_faculty_status: StageStatus;
+  overall_request_status: RequestStatus;
+  overall_subjects_approved: number;
+  overall_subjects_total: number;
+  all_teachers_approved: boolean;
 }
 
 export interface SubjectAttendanceRecord {
@@ -302,12 +410,20 @@ export interface StudentAcademicRecord {
 export interface PaymentQrConfig {
   id: string;
   authority: AuthorityType;
+  is_common?: boolean;
+  managed_by_role?: 'hod' | 'admin';
+  department_id?: string;
+  department_name?: string;
   title: string;
   upi_id: string;
   account_details: string;
   qr_image_url: string;
+  payment_amount?: number;
+  default_amount?: number;
   instructions: string;
   is_active: boolean;
+  updated_by?: string;
+  updated_by_name?: string;
   updated_at: string;
 }
 
@@ -325,8 +441,9 @@ export interface ClearanceItem {
   payment_qr_id?: string;
   payment_qr?: PaymentQrConfig;
   payment_instructions?: string;
+  payment_department?: string;
   payment_status: PaymentStatus;
-  responsible_payment_authority: 'faculty' | 'authority';
+  responsible_payment_authority: 'faculty' | 'authority' | 'department';
   latest_submission?: PaymentSubmission;
   updated_at: string;
 }
@@ -335,8 +452,12 @@ export interface PaymentSubmission {
   id: string;
   clearance_item_id: string;
   request_id: string;
+  request_code?: string;
   student_id: string;
   student_name?: string;
+  student_usn?: string;
+  department?: string;
+  department_id?: string;
   authority: AuthorityType;
   amount: number;
   screenshot_url: string;
@@ -344,9 +465,11 @@ export interface PaymentSubmission {
   student_notes?: string;
   verification_status: 'PENDING_REVIEW' | 'CONFIRMED' | 'REJECTED';
   reviewer_remarks?: string;
+  rejection_reason?: string;
   verified_by?: string;
   verified_by_name?: string;
   verified_at?: string;
+  resubmission_of?: string;
   created_at: string;
 }
 
@@ -354,11 +477,16 @@ export interface RejectionHistoryItem {
   id: string;
   request_id: string;
   clearance_item_id?: string;
-  authority_or_stage: 'faculty' | 'library' | 'accounts' | 'lab' | 'hod';
+  subject_record_id?: string;
+  subject_name?: string;
+  authority_or_stage: 'faculty' | 'library' | 'accounts' | 'lab' | 'hod' | 'department' | 'academic' | 'common';
+  department?: string;
   rejection_category: RejectionCategoryType;
   explanation: string;
   payment_required: boolean;
   payment_amount?: number;
+  payment_qr_id?: string;
+  payment_instructions?: string;
   rejected_by: string;
   rejected_by_name?: string;
   previous_status: string;
@@ -388,6 +516,7 @@ export interface TeacherReassignmentRecord {
   new_faculty_name: string;
   new_faculty_ids?: string[];
   new_faculty_names?: string[];
+  subject_selections?: SubjectTeacherSelection[];
   initiated_by_user_id: string;
   initiated_by_role: 'student' | 'admin';
   reason?: string;
@@ -410,6 +539,7 @@ export interface NoDueRequest {
   assigned_faculty_name?: string;
   assigned_faculty_ids?: string[];
   assigned_faculty_names?: string[];
+  subject_selections?: SubjectTeacherSelection[];
   faculty_assignments?: RequestFacultyAssignment[];
   faculty_review_tasks?: FacultyReviewTask[];
   faculty_assignment_status?: FacultyAssignmentStatus;
@@ -433,6 +563,16 @@ export interface NoDueRequest {
   hod_remarks?: string;
   hod_reviewed_at?: string;
 
+  // Attendance Shortage Department Payment Tracking
+  attendance_shortage_payment_required?: boolean;
+  attendance_shortage_payment_status?: PaymentStatus;
+  attendance_shortage_amount?: number;
+  attendance_shortage_qr_id?: string;
+  attendance_shortage_qr?: PaymentQrConfig;
+  attendance_shortage_instructions?: string;
+  attendance_shortage_department?: string;
+  attendance_shortage_target_id?: string;
+
   // Final Clearance & Hall Ticket
   verification_id?: string;
   cleared_at?: string;
@@ -447,14 +587,148 @@ export interface NoDueRequest {
   clearance_items?: ClearanceItem[];
   rejections?: RejectionHistoryItem[];
   resubmissions?: ResubmissionHistoryItem[];
+  payment_history?: PaymentSubmission[];
+}
+
+export type AuditCategoryType =
+  | 'account_creation'
+  | 'authentication'
+  | 'failed_login'
+  | 'staff_verification'
+  | 'account_status'
+  | 'password_reset'
+  | 'subject_assignment'
+  | 'clearance_request'
+  | 'attendance_approval'
+  | 'rejection'
+  | 'payment'
+  | 'qr_management'
+  | 'teacher_reassignment'
+  | 'hod_clearance'
+  | 'system_settings';
+
+export const AUDIT_ACTIVITY_CATEGORIES: { value: AuditCategoryType; label: string }[] = [
+  { value: 'account_creation', label: 'Account Creation & Registration' },
+  { value: 'authentication', label: 'Login & Logout' },
+  { value: 'failed_login', label: 'Failed Login Attempts' },
+  { value: 'staff_verification', label: 'Staff Verification' },
+  { value: 'account_status', label: 'Account Activation / Deactivation' },
+  { value: 'password_reset', label: 'Password Change / Reset' },
+  { value: 'subject_assignment', label: 'Teacher Subject Assignments' },
+  { value: 'clearance_request', label: 'Clearance Request Creation & Resubmission' },
+  { value: 'attendance_approval', label: 'Attendance Entry & Approvals' },
+  { value: 'rejection', label: 'Rejections & Rejection Reasons' },
+  { value: 'payment', label: 'Payment Submissions & Verification' },
+  { value: 'qr_management', label: 'Payment QR Code Uploads & Updates' },
+  { value: 'teacher_reassignment', label: 'Teacher Reassignment' },
+  { value: 'hod_clearance', label: 'HOD Final Clearance' },
+  { value: 'system_settings', label: 'System Settings & Departments' },
+];
+
+export function getAuditActivityCategory(action?: string): AuditCategoryType {
+  const act = (action || '').toUpperCase();
+  if (
+    act.includes('SELF_REGISTRATION') ||
+    act.includes('PROVISION_STUDENT') ||
+    act.includes('PROVISION_STAFF') ||
+    act.includes('INITIAL_ADMIN_BOOTSTRAP')
+  ) {
+    return 'account_creation';
+  }
+  if (act === 'LOGIN_FAILED' || act.includes('FAILED_LOGIN')) return 'failed_login';
+  if (act === 'LOGIN_SUCCESS' || act === 'USER_LOGOUT') return 'authentication';
+  if (act.includes('STAFF_ROLE_VERIFIED') || act.includes('STAFF_ROLE_REJECTED') || act.includes('STAFF_VERIFICATION')) {
+    return 'staff_verification';
+  }
+  if (act.includes('ACTIVATE_USER') || act.includes('DEACTIVATE_USER') || act.includes('ADMIN_ACCOUNT_REMOVED')) {
+    return 'account_status';
+  }
+  if (act.includes('PASSWORD')) return 'password_reset';
+  if (act.includes('SUBJECT_ASSIGNMENT') || act.includes('ASSIGN_TEACHER_SUBJECT') || act.includes('STAFF_RESPONSIBILITIES')) {
+    return 'subject_assignment';
+  }
+  if (act.includes('REASSIGN')) return 'teacher_reassignment';
+  if (act.includes('SUBMIT_CLEARANCE_REQUEST') || act.includes('RESUBMIT_NO_DUE_REQUEST')) return 'clearance_request';
+  if (act.includes('FINAL_NO_DUE_CLEARED') || act.includes('HOD_CLEARANCE')) return 'hod_clearance';
+  if (act.includes('REJECT')) return 'rejection';
+  if (act.includes('QR')) return 'qr_management';
+  if (act.includes('PAYMENT') || act.includes('CONDONATION')) return 'payment';
+  if (
+    act.includes('ATTENDANCE') ||
+    act.includes('SUBJECT_TEACHER_') ||
+    act.includes('ACADEMIC_VERIFICATION') ||
+    act.includes('CLEARANCE_DECISION_APPROVE') ||
+    act.includes('FACULTY_REVIEW')
+  ) {
+    return 'attendance_approval';
+  }
+  return 'system_settings';
+}
+
+export function formatAuditActionLabel(action?: string): string {
+  const map: Record<string, string> = {
+    STUDENT_SELF_REGISTRATION: 'Student Self-Registration',
+    PROVISION_STUDENT: 'Student Account Created by Admin',
+    STAFF_SELF_REGISTRATION: 'Staff Self-Registration',
+    PROVISION_STAFF_ACCOUNT: 'Staff Account Created by Admin',
+    INITIAL_ADMIN_BOOTSTRAP: 'Authorized Initial Admin Setup',
+    LOGIN_SUCCESS: 'Successful Login',
+    LOGIN_FAILED: 'Failed Login Attempt',
+    USER_LOGOUT: 'User Logout',
+    STAFF_ROLE_VERIFIED: 'Staff Account Verified',
+    STAFF_ROLE_REJECTED: 'Staff Verification Rejected',
+    ACTIVATE_USER: 'Account Activated',
+    DEACTIVATE_USER: 'Account Deactivated',
+    ADMIN_PASSWORD_CHANGED: 'Admin Password Changed',
+    USER_PASSWORD_CHANGED: 'User Password Changed',
+    ADMIN_RESET_USER_PASSWORD: 'Admin Password Reset',
+    ASSIGN_TEACHER_SUBJECT: 'Teacher Subject Assigned',
+    REMOVE_TEACHER_SUBJECT_ASSIGNMENT: 'Teacher Subject Assignment Removed',
+    STAFF_RESPONSIBILITIES_UPDATED: 'Staff Responsibilities / Subjects Updated',
+    SUBMIT_CLEARANCE_REQUEST: 'Clearance Request Created',
+    RESUBMIT_NO_DUE_REQUEST: 'Clearance Request Resubmitted',
+    ENTER_SUBJECT_ATTENDANCE: 'Subject Attendance Entered',
+    UPDATE_ATTENDANCE_RECORD: 'Attendance Record Updated',
+    SUBJECT_TEACHER_APPROVE: 'Subject Attendance Approved',
+    SUBJECT_TEACHER_REJECT: 'Subject Attendance Rejected',
+    SUBJECT_TEACHER_CORRECTION_REQUIRED: 'Subject Attendance Correction Requested',
+    APPROVE_ACADEMIC_VERIFICATION: 'Academic Verification Approved',
+    REJECT_ACADEMIC_VERIFICATION: 'Academic Verification Rejected',
+    START_FACULTY_REVIEW: 'Faculty Review Started',
+    CLEARANCE_DECISION_APPROVE: 'Department Clearance Approved',
+    CLEARANCE_DECISION_REJECT: 'Department Clearance Rejected',
+    UPLOAD_PAYMENT_EVIDENCE: 'Payment Screenshot Submitted',
+    RESUBMIT_PAYMENT_EVIDENCE: 'Payment Evidence Resubmitted',
+    CONFIRM_PAYMENT_EVIDENCE: 'Payment Evidence Verified',
+    REJECT_PAYMENT_EVIDENCE: 'Payment Evidence Rejected',
+    HOD_UPLOAD_COMMON_QR: 'HOD Uploaded Common Payment QR',
+    HOD_UPDATE_COMMON_QR: 'HOD Updated Common Payment QR',
+    MANAGE_PAYMENT_QR: 'Department Payment Configuration Updated',
+    TOGGLE_PAYMENT_QR: 'Department Payment Option Toggled',
+    REASSIGN_REQUEST_TEACHER: 'Teacher Reassigned on Request',
+    REASSIGN_SUBJECT_TEACHER: 'Subject Teacher Reassigned',
+    FINAL_NO_DUE_CLEARED: 'HOD Final No-Due Clearance Granted',
+    REJECT_HOD_CLEARANCE: 'HOD Final Clearance Rejected',
+    UPDATE_SYSTEM_SETTING: 'System Setting Updated',
+    UPDATE_CONDONATION_RULE: 'Condonation Rule Updated',
+    ADD_DEPARTMENT: 'Department Added',
+    TOGGLE_DEPARTMENT: 'Department Status Toggled',
+  };
+  const key = (action || '').toUpperCase();
+  return map[key] || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 export interface AuditLog {
   id: string;
   user_id?: string;
   user_name?: string;
+  user_identifier?: string;
   user_role: string;
+  department?: string;
   action: string;
+  action_label?: string;
+  activity_category?: AuditCategoryType;
+  summary?: string;
   entity_type: string;
   entity_id: string;
   previous_state?: any;

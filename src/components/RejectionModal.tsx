@@ -1,18 +1,25 @@
 // ==============================================================================
+// CAUVERY INSTITUTE OF TECHNOLOGY (Affiliated to VTU)
 // COLLEGE NO-DUE CLEARANCE MANAGEMENT SYSTEM
-// RejectionModal Component (Section 10 & 11)
-// Structured rejection with mandatory categories & optional payment requirement
+// RejectionModal Component (Predefined Rejection Reasons & Attendance Payment)
 // ==============================================================================
 
-import React, { useState } from 'react';
-import { RejectionCategoryType, PaymentQrConfig } from '../types/database';
-import { AlertTriangle, X, DollarSign, QrCode, FileText } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { api } from '../services/api';
+import {
+  RejectionCategoryType,
+  PaymentQrConfig,
+  REJECTION_REASON_OPTIONS,
+} from '../types/database';
+import { AlertTriangle, X, DollarSign, QrCode, FileText, Building2, ShieldAlert } from 'lucide-react';
 
 interface RejectionModalProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;
   stageName: string;
+  departmentName?: string;
+  departmentQr?: PaymentQrConfig | null;
   isClearanceAuthority?: boolean;
   availableQrs?: PaymentQrConfig[];
   onSubmit: (data: {
@@ -30,42 +37,131 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
   onClose,
   title,
   stageName,
+  departmentName,
+  departmentQr = null,
   isClearanceAuthority = false,
   availableQrs = [],
   onSubmit,
 }) => {
-  const [category, setCategory] = useState<RejectionCategoryType>('other');
+  const [category, setCategory] = useState<RejectionCategoryType | ''>('');
   const [explanation, setExplanation] = useState('');
   const [paymentRequired, setPaymentRequired] = useState(false);
   const [amount, setAmount] = useState<string>('');
   const [selectedQrId, setSelectedQrId] = useState<string>(availableQrs[0]?.id || '');
   const [instructions, setInstructions] = useState('');
+  const [commonQr, setCommonQr] = useState<PaymentQrConfig | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (isOpen) {
+      setCategory('');
+      setExplanation('');
+      setPaymentRequired(false);
+      setAmount('');
+      setSelectedQrId(availableQrs[0]?.id || '');
+      setInstructions('');
+      setError(null);
+      api.getCommonPaymentQr().then((cqr) => setCommonQr(cqr)).catch(() => setCommonQr(null));
+    }
+  }, [isOpen, availableQrs]);
+
+  // Auto-resolve department QR, HOD Common Institutional QR & configured amount when "Attendance Shortage" is chosen
+  const resolvedAttendanceQr = isClearanceAuthority
+    ? availableQrs.find((q) => q.id === selectedQrId && q.is_active) || availableQrs.find((q) => q.is_active) || departmentQr
+    : departmentQr;
+
+  const activeCommonQr = commonQr && commonQr.is_active && commonQr.qr_image_url?.trim() ? commonQr : null;
+  const effectiveQrImageUrl = activeCommonQr?.qr_image_url || resolvedAttendanceQr?.qr_image_url || '';
+  const effectiveQrTitle = activeCommonQr?.title || resolvedAttendanceQr?.title || '';
+  const effectiveQrInstructions = activeCommonQr?.instructions || resolvedAttendanceQr?.instructions || '';
+
+  const configuredAttendanceAmount = resolvedAttendanceQr
+    ? resolvedAttendanceQr.payment_amount ?? resolvedAttendanceQr.default_amount ?? 0
+    : 0;
+
+  useEffect(() => {
+    if (category === 'attendance_shortage' && isClearanceAuthority && resolvedAttendanceQr) {
+      setPaymentRequired(true);
+      setSelectedQrId(resolvedAttendanceQr.id);
+      if (configuredAttendanceAmount > 0) {
+        setAmount(String(configuredAttendanceAmount));
+      }
+      if (resolvedAttendanceQr.instructions) {
+        setInstructions(resolvedAttendanceQr.instructions);
+      }
+    }
+  }, [category, isClearanceAuthority, resolvedAttendanceQr, configuredAttendanceAmount]);
+
   if (!isOpen) return null;
+
+  const isOther = category === 'other';
+  const isAttendanceShortage = category === 'attendance_shortage';
+
+  const attendanceQrReady = Boolean(
+    resolvedAttendanceQr &&
+      resolvedAttendanceQr.is_active &&
+      effectiveQrImageUrl.trim() &&
+      configuredAttendanceAmount > 0
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    // Section 10 Rule: When Other is selected, explanation is mandatory
-    if (category === 'other' && (!explanation || !explanation.trim())) {
-      setError('An explanation is mandatory when category "Other" is selected.');
+    if (!category) {
+      setError('Please select a rejection reason from the dropdown.');
       return;
     }
 
+    if (isOther && (!explanation || !explanation.trim())) {
+      setError('Explanation is mandatory when "Other" is selected.');
+      return;
+    }
+
+    if (isAttendanceShortage) {
+      if (!resolvedAttendanceQr || !resolvedAttendanceQr.is_active) {
+        setError(
+          `Department payment option for ${departmentName || stageName} is disabled or not configured by Admin.`
+        );
+        return;
+      }
+      if (!effectiveQrImageUrl.trim()) {
+        setError(
+          `No payment QR code image has been configured. Upload the common institutional QR in HOD Dashboard or department QR in Admin.`
+        );
+        return;
+      }
+      if (!configuredAttendanceAmount || configuredAttendanceAmount <= 0) {
+        setError(
+          `No valid payment amount is configured by Admin for ${resolvedAttendanceQr.department_name || departmentName || stageName}.`
+        );
+        return;
+      }
+    }
+
+    let finalPaymentRequired = paymentRequired;
     let parsedAmount: number | undefined;
-    if (paymentRequired) {
+    let finalQrId: string | undefined;
+    let finalInstructions: string | undefined;
+
+    if (isAttendanceShortage && resolvedAttendanceQr) {
+      finalPaymentRequired = true;
+      parsedAmount = configuredAttendanceAmount;
+      finalQrId = resolvedAttendanceQr.id;
+      finalInstructions = instructions.trim() || resolvedAttendanceQr.instructions;
+    } else if (isClearanceAuthority && paymentRequired) {
       parsedAmount = parseFloat(amount);
       if (isNaN(parsedAmount) || parsedAmount <= 0) {
         setError('Please enter a valid positive payment amount.');
         return;
       }
       if (!selectedQrId) {
-        setError('Please select a configured Payment QR.');
+        setError('Please select an active Admin-configured Payment QR.');
         return;
       }
+      finalQrId = selectedQrId;
+      finalInstructions = instructions.trim() || undefined;
     }
 
     try {
@@ -73,22 +169,22 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
       await onSubmit({
         category,
         explanation: explanation.trim(),
-        paymentRequired,
+        paymentRequired: finalPaymentRequired,
         paymentAmount: parsedAmount,
-        paymentQrId: paymentRequired ? selectedQrId : undefined,
-        paymentInstructions: paymentRequired ? instructions.trim() : undefined,
+        paymentQrId: finalQrId,
+        paymentInstructions: finalInstructions,
       });
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Failed to submit rejection decision.');
+      setError(err.message || 'Failed to reject request.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-      <div className="relative w-full max-w-xl glass-panel rounded-2xl border border-rose-500/30 p-6 shadow-2xl overflow-y-auto max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
+      <div className="relative w-full max-w-lg glass-panel rounded-2xl border border-slate-700/80 p-6 shadow-2xl overflow-y-auto max-h-[90vh]">
         <div className="flex items-center justify-between pb-4 border-b border-slate-700/60 mb-5">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30">
@@ -96,128 +192,210 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
             </div>
             <div>
               <h3 className="text-lg font-bold text-slate-100">{title}</h3>
-              <p className="text-xs text-slate-400">Authority / Stage: {stageName}</p>
+              <p className="text-xs text-slate-400">
+                Stage: <span className="text-slate-300 font-medium">{stageName}</span>
+                {departmentName ? ` • Department: ${departmentName}` : ''}
+              </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition"
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-950/40 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <div className="mb-4 p-3 rounded-xl bg-rose-950/50 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-400" />
             <span>{error}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Category Dropdown */}
+          {/* 1. Predefined Rejection Reason Dropdown */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-              Rejection Category <span className="text-rose-400">*</span>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+              Rejection Reason *
             </label>
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value as RejectionCategoryType)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              onChange={(e) => {
+                setError(null);
+                setCategory(e.target.value as RejectionCategoryType | '');
+              }}
+              required
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-rose-500 transition"
             >
-              <option value="attendance_shortage">Attendance Shortage</option>
-              <option value="assignment_pending">Assignment Pending</option>
-              <option value="fee_due">Tuition / Semester Fee Due</option>
-              <option value="book_due">Library Overdue Books / Late Fine</option>
-              <option value="equipment_damage">Lab Equipment Damage / Breakage</option>
-              <option value="other">Other (Specific Details Mandatory)</option>
+              <option value="" disabled>
+                -- Select Rejection Reason --
+              </option>
+              {REJECTION_REASON_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
-          {/* Explanation Textarea */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-              Detailed Explanation / Remarks {category === 'other' && <span className="text-rose-400">*</span>}
-            </label>
-            <textarea
-              rows={3}
-              value={explanation}
-              onChange={(e) => setExplanation(e.target.value)}
-              placeholder="State the clear reason for rejection and required corrective action for the student..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 placeholder:text-slate-500"
-            />
-          </div>
+          {/* 2. Conditional Mandatory Explanation Field when "Other" is Selected */}
+          {isOther ? (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-rose-300 mb-1.5 flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5" />
+                Explanation for Rejection * (Mandatory for "Other")
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={explanation}
+                onChange={(e) => setExplanation(e.target.value)}
+                placeholder="Enter a detailed explanation for this rejection..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-rose-500/60 text-slate-100 text-sm focus:outline-none focus:border-rose-400 transition"
+              />
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5" />
+                Additional Remarks (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={explanation}
+                onChange={(e) => setExplanation(e.target.value)}
+                placeholder={
+                  isAttendanceShortage
+                    ? 'Optional notes regarding attendance shortage & fine settlement...'
+                    : 'Optional notes for the student (e.g., pending assignment details)...'
+                }
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-slate-500 transition"
+              />
+            </div>
+          )}
 
-          {/* Payment Required Section for Clearance Authorities */}
-          {isClearanceAuthority && (
-            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-700/80 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-amber-400" />
-                  <span className="text-sm font-semibold text-slate-200">
-                    Require Fine / Dues Settle Payment?
-                  </span>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={paymentRequired}
-                    onChange={(e) => setPaymentRequired(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
-                </label>
+          {/* 3. Auto-Identified Department Attendance Shortage Payment Workflow */}
+          {isAttendanceShortage && (
+            <div
+              className={`p-4 rounded-xl border space-y-3 ${
+                attendanceQrReady
+                  ? 'bg-amber-950/30 border-amber-500/40'
+                  : 'bg-rose-950/30 border-rose-500/50'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-amber-400" />
+                  Department Payment Workflow
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-300">
+                  {resolvedAttendanceQr?.department_name || departmentName || stageName}
+                </span>
               </div>
 
-              {paymentRequired && (
-                <div className="space-y-3 pt-3 border-t border-slate-800 animate-in fade-in">
+              {attendanceQrReady && resolvedAttendanceQr ? (
+                <div className="flex items-start gap-3">
+                  <div className="p-1.5 bg-white rounded-lg flex-shrink-0">
+                    <img
+                      src={effectiveQrImageUrl}
+                      alt="Institutional Payment QR"
+                      className="w-16 h-16 object-contain"
+                    />
+                  </div>
+                  <div className="space-y-1 text-xs">
+                    <p className="font-bold text-slate-100">{effectiveQrTitle}</p>
+                    <p className="font-mono text-emerald-400 font-bold">
+                      Configured Fine Amount: ₹ {configuredAttendanceAmount.toFixed(2)}
+                    </p>
+                    <p className="text-[11px] text-slate-300 line-clamp-2">
+                      {effectiveQrInstructions}
+                    </p>
+                    <p className="text-[10px] text-amber-300/90">
+                      Student will see the active institutional QR code along with {resolvedAttendanceQr.department_name || departmentName || stageName} fine details.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 text-xs text-rose-300">
+                  <ShieldAlert className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Amount Due (₹) <span className="text-amber-400">*</span>
-                    </label>
-                    <div className="relative">
-                      <span className="absolute left-3.5 top-2.5 text-slate-400 font-bold">₹</span>
+                    <p className="font-bold">Payment QR or Amount Not Configured</p>
+                    <p className="text-[11px] text-rose-200/80 mt-0.5">
+                      Ensure HOD has uploaded the common institutional UPI QR code (or Admin uploaded a department QR) and Admin has enabled &amp; set the fine amount for{' '}
+                      <strong>{departmentName || stageName}</strong>.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 4. Optional Fine / Dues Payment for Clearance Desks (when not Attendance Shortage) */}
+          {isClearanceAuthority && !isAttendanceShortage && (
+            <div className="p-4 rounded-xl bg-slate-900/70 border border-slate-700/70 space-y-3">
+              <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={paymentRequired}
+                  onChange={(e) => setPaymentRequired(e.target.checked)}
+                  className="w-4 h-4 rounded bg-slate-800 border-slate-600 text-rose-500 focus:ring-rose-500"
+                />
+                <span className="text-sm font-semibold text-slate-200 flex items-center gap-1.5">
+                  <DollarSign className="w-4 h-4 text-amber-400" />
+                  Require Fine / Dues Settle Payment
+                </span>
+              </label>
+
+              {paymentRequired && (
+                <div className="space-y-3 pt-2 border-t border-slate-700/60">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-400 mb-1">
+                        Fine Amount (₹ INR) *
+                      </label>
                       <input
                         type="number"
                         step="0.01"
                         min="1"
+                        required
                         value={amount}
                         onChange={(e) => setAmount(e.target.value)}
-                        placeholder="e.g. 350.00"
-                        className="w-full pl-8 pr-3.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-amber-500"
+                        placeholder="Enter amount"
+                        className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                       />
                     </div>
-                  </div>
-
-                  {availableQrs.length > 0 && (
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Select Payment QR Configuration <span className="text-amber-400">*</span>
+                      <label className="block text-xs font-medium text-slate-400 mb-1 flex items-center gap-1">
+                        <QrCode className="w-3.5 h-3.5 text-blue-400" /> Select Active QR *
                       </label>
                       <select
                         value={selectedQrId}
                         onChange={(e) => setSelectedQrId(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500"
+                        className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
                       >
-                        {availableQrs.map((qr) => (
-                          <option key={qr.id} value={qr.id}>
-                            {qr.title} ({qr.upi_id})
-                          </option>
-                        ))}
+                        {availableQrs.length === 0 ? (
+                          <option value="">No active QR configured</option>
+                        ) : (
+                          availableQrs.map((q) => (
+                            <option key={q.id} value={q.id}>
+                              {q.title} ({q.upi_id})
+                            </option>
+                          ))
+                        )}
                       </select>
                     </div>
-                  )}
-
+                  </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Payment Instructions
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Payment Instructions for Student
                     </label>
                     <input
                       type="text"
                       value={instructions}
                       onChange={(e) => setInstructions(e.target.value)}
-                      placeholder="e.g. Scan QR, complete payment and upload screenshot with UTR reference."
-                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500"
+                      placeholder="Scan UPI QR, enter USN in remark, and upload receipt with UTR..."
+                      className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
                     />
                   </div>
                 </div>
@@ -225,22 +403,20 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-3 pt-3">
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-700/60">
             <button
               type="button"
               onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition"
+              className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="px-5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-900/40 transition flex items-center gap-2 disabled:opacity-50"
+              disabled={isSubmitting || (isAttendanceShortage && !attendanceQrReady)}
+              className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 rounded-xl shadow-lg shadow-rose-900/30 disabled:opacity-50 transition"
             >
-              <AlertTriangle className="w-4 h-4" />
-              {isSubmitting ? 'Recording Rejection...' : 'Confirm Rejection'}
+              {isSubmitting ? 'Submitting...' : 'Confirm Rejection'}
             </button>
           </div>
         </form>

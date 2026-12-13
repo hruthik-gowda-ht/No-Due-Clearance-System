@@ -31,8 +31,9 @@ export const WorkflowTimeline: React.FC<WorkflowTimelineProps> = ({ request }) =
   const isCleared = request.status?.toUpperCase() === 'CLEARED';
 
   return (
-    <div className="w-full glass-card rounded-2xl p-6 border border-slate-700/60 shadow-xl">
-      <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-700/50">
+    <div className="w-full glass-card rounded-2xl p-6 border border-slate-700/60 shadow-xl relative overflow-hidden">
+      <div className="absolute top-0 left-6 right-6 h-px bg-gradient-to-r from-transparent via-blue-400/40 to-transparent pointer-events-none" />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6 pb-4 border-b border-slate-700/50">
         <div>
           <h3 className="text-base font-semibold text-slate-100 flex items-center gap-2">
             <Award className="w-5 h-5 text-blue-400" />

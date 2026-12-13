@@ -6,9 +6,11 @@
 
 import { supabase, isLiveSupabaseConfigured } from '../lib/supabase';
 import { Engine } from './store';
+import { assertPasswordPolicy } from '../utils/passwordPolicy';
 import {
   UserProfile,
   UserRole,
+  AuthorityType,
   NoDueRequest,
   ClearanceItem,
   StudentAcademicRecord,
@@ -25,6 +27,11 @@ import {
   SubjectAttendanceRecord,
   TeacherApprovalDecision,
   SubjectApprovalStatus,
+  IndependentTeacherRequestSummary,
+  Subject,
+  SubjectTeacherSelection,
+  EligibleSubjectWithTeachers,
+  TeacherSubjectInput,
 } from '../types/database';
 
 export const api = {
@@ -84,6 +91,7 @@ export const api = {
     email?: string;
     password: string;
   }): Promise<UserProfile> {
+    assertPasswordPolicy(params.password);
     const cleanEmail = (
       params.email?.trim() || `${params.studentId.trim().toLowerCase()}@cauvery.edu.in`
     ).toLowerCase();
@@ -172,10 +180,18 @@ export const api = {
     return Engine.authenticateStaff(email, password);
   },
 
+  async logoutUser(userId?: string): Promise<void> {
+    if (isLiveSupabaseConfigured) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+    Engine.logoutUser(userId);
+  },
+
   // Section 30: Temporary Password Change and Initial Admin Bootstrap
   async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<UserProfile> {
+    assertPasswordPolicy(newPassword.trim());
     if (isLiveSupabaseConfigured) {
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      const { error } = await supabase.auth.updateUser({ password: newPassword.trim() });
       if (error) throw error;
       const { data: updated, error: profErr } = await supabase
         .from('profiles')
@@ -187,6 +203,31 @@ export const api = {
       return updated as UserProfile;
     }
     return Engine.changePassword(userId, currentPassword, newPassword);
+  },
+
+  async resetUserPassword(params: {
+    targetUserId: string;
+    newPassword: string;
+    performedByAdminId: string;
+    requirePasswordChange?: boolean;
+  }): Promise<UserProfile> {
+    assertPasswordPolicy(params.newPassword);
+    if (isLiveSupabaseConfigured) {
+      const { error } = await supabase.rpc('reset_user_password_with_policy', {
+        p_target_user_id: params.targetUserId,
+        p_new_password: params.newPassword,
+        p_require_change: Boolean(params.requirePasswordChange),
+      });
+      if (error) throw error;
+      const { data: profile, error: profErr } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', params.targetUserId)
+        .single();
+      if (profErr || !profile) throw profErr || new Error('Failed to load updated profile.');
+      return profile as UserProfile;
+    }
+    return Engine.resetUserPassword(params);
   },
 
   async bootstrapInitialAdmin(): Promise<UserProfile | null> {
@@ -202,6 +243,7 @@ export const api = {
   },
 
   async registerStaff(params: StaffRegistrationParams): Promise<UserProfile> {
+    assertPasswordPolicy(params.password);
     if (isLiveSupabaseConfigured) {
       if ((params.requestedRole as string) === 'admin' || (params as any).role === 'admin') {
         throw new Error('Public registration for the Administrator role is strictly prohibited.');
@@ -260,9 +302,14 @@ export const api = {
       departmentId?: string;
       designation?: string;
       password?: string;
+      subjects?: string[];
+      semester?: number;
+      subjectAssignments?: TeacherSubjectInput[];
+      academicYear?: string;
     },
     adminId: string
   ): Promise<UserProfile> {
+    assertPasswordPolicy(params.password || '');
     return Engine.provisionStaff(params, adminId);
   },
 
@@ -279,6 +326,9 @@ export const api = {
     role?: UserRole;
     designation?: string;
     responsibilities?: string[];
+    subjects?: string[];
+    semester?: number;
+    subjectAssignments?: TeacherSubjectInput[];
     adminId: string;
   }): Promise<UserProfile> {
     if (isLiveSupabaseConfigured) {
@@ -331,9 +381,34 @@ export const api = {
     responsibilities?: string[];
     subjects?: string[];
     semester?: number;
+    subjectAssignments?: TeacherSubjectInput[];
     adminId: string;
   }): Promise<UserProfile> {
     return Engine.updateStaffResponsibilities(params);
+  },
+
+  async getTeacherAssignedSubjects(facultyId: string) {
+    return Engine.getTeacherAssignedSubjects(facultyId);
+  },
+
+  async assignTeacherSubject(params: {
+    facultyId: string;
+    subjectName: string;
+    semester: number;
+    academicYear?: string;
+    subjectCode?: string;
+    subjectId?: string;
+    departmentId?: string;
+    adminId: string;
+  }) {
+    return Engine.assignTeacherSubject(params);
+  },
+
+  async removeTeacherSubjectAssignment(params: {
+    assignmentId: string;
+    adminId: string;
+  }) {
+    return Engine.removeTeacherSubjectAssignment(params);
   },
 
   async cleanupDatabaseDemoData(adminId: string): Promise<{
@@ -493,6 +568,18 @@ export const api = {
     return Engine.getFacultyForDepartment(deptIdOrName, period);
   },
 
+  async getSubjectsWithEligibleTeachers(
+    deptIdOrName: string,
+    semester: number,
+    academicYear?: string
+  ): Promise<EligibleSubjectWithTeachers[]> {
+    return Engine.getSubjectsWithEligibleTeachers({
+      departmentIdOrName: deptIdOrName,
+      semester,
+      academicYear,
+    });
+  },
+
   async createNoDueRequest(
     studentIdOrParams: string | {
       studentId: string;
@@ -502,12 +589,14 @@ export const api = {
       notes?: string;
       studyMode?: string;
       selectedFacultyId?: string | string[];
+      subjectAssignments?: SubjectTeacherSelection[];
     },
     deptOrYear?: string,
     yearOrSem?: string | number,
     semOrNotes?: number | string,
     notes?: string,
-    selectedFacultyId?: string | string[]
+    selectedFacultyId?: string | string[],
+    subjectAssignments?: SubjectTeacherSelection[]
   ): Promise<NoDueRequest> {
     let studentId: string;
     let dept: string = '';
@@ -515,6 +604,7 @@ export const api = {
     let sem: number = 5;
     let note: string | undefined = undefined;
     let facultyId: string | string[] | undefined = undefined;
+    let subjAssignments: SubjectTeacherSelection[] | undefined = subjectAssignments;
 
     if (typeof studentIdOrParams === 'object') {
       studentId = studentIdOrParams.studentId;
@@ -524,6 +614,9 @@ export const api = {
       sem = studentIdOrParams.semester || s?.semester || 5;
       note = studentIdOrParams.notes;
       facultyId = studentIdOrParams.selectedFacultyId;
+      if (studentIdOrParams.subjectAssignments !== undefined) {
+        subjAssignments = studentIdOrParams.subjectAssignments;
+      }
     } else {
       studentId = studentIdOrParams;
       facultyId = selectedFacultyId;
@@ -540,8 +633,22 @@ export const api = {
     }
 
     if (isLiveSupabaseConfigured) {
-      const primaryFacultyId = Array.isArray(facultyId) ? facultyId[0] : facultyId;
-      const allFacultyIds = Array.isArray(facultyId) ? facultyId : (facultyId ? [facultyId] : []);
+      const studentProfile = Engine.getProfileById(studentId);
+      if (subjAssignments !== undefined && studentProfile) {
+        Engine.validateAndResolveSubjectSelections({
+          student: studentProfile,
+          department: dept,
+          academicYear: yr,
+          semester: sem,
+          subjectAssignments: subjAssignments,
+        });
+      }
+      const primaryFacultyId = Array.isArray(facultyId) ? facultyId[0] : (subjAssignments?.[0]?.faculty_id || facultyId);
+      const allFacultyIds = Array.isArray(facultyId)
+        ? facultyId
+        : subjAssignments && subjAssignments.length > 0
+        ? Array.from(new Set(subjAssignments.map((s) => s.faculty_id)))
+        : (facultyId ? [facultyId] : []);
       const payload: any = {
         student_id: studentId,
         department: dept,
@@ -550,6 +657,9 @@ export const api = {
         student_notes: note,
         status: 'PENDING_FACULTY_REVIEW',
       };
+      if (subjAssignments) {
+        payload.subject_selections = subjAssignments;
+      }
       if (primaryFacultyId) {
         payload.assigned_faculty_id = primaryFacultyId;
         payload.assigned_faculty_ids = allFacultyIds;
@@ -562,7 +672,7 @@ export const api = {
       if (error) throw error;
       return data as NoDueRequest;
     }
-    return Engine.createRequest(studentId, dept || yr, yr, sem, note, facultyId);
+    return Engine.createRequest(studentId, dept || yr, yr, sem, note, facultyId, subjAssignments);
   },
 
   async uploadPaymentScreenshot(params: {
@@ -572,7 +682,11 @@ export const api = {
     screenshotUrl: string;
     transactionReference?: string;
     notes?: string;
+    requestId?: string;
   }): Promise<PaymentSubmission> {
+    if (params.requestId || params.clearanceItemId.startsWith('dept-shortage-')) {
+      return Engine.submitPaymentEvidence(params);
+    }
     if (isLiveSupabaseConfigured) {
       const { data, error } = await supabase.rpc('submit_payment_evidence', {
         p_clearance_item_id: params.clearanceItemId,
@@ -607,36 +721,88 @@ export const api = {
   async getFacultyDashboardData(facultyId: string) {
     const faculty = Engine.getProfileById(facultyId);
     if (!faculty || faculty.role !== 'faculty') {
-      return { requests: [], academicRecords: [], pendingPayments: [], students: [] };
+      return {
+        requests: [],
+        subjectRequests: [],
+        academicRecords: [],
+        pendingPayments: [],
+        students: [],
+        subjectAttendanceRecords: [],
+        pendingSubjectTasks: [],
+        completedSubjectTasks: [],
+        teacherDecisions: [],
+        reviewTasks: [],
+        facultyAssignments: [],
+        independentRequestStatuses: {} as Record<string, IndependentTeacherRequestSummary>,
+      };
     }
     const facultyRequests = Engine.getRequestsForFaculty(facultyId);
+    const subjectAttendanceRecords = Engine.getSubjectAttendanceForFaculty(facultyId);
+    const {
+      pendingTasks: pendingSubjectTasks,
+      completedTasks: completedSubjectTasks,
+      approvalHistory: teacherDecisions,
+    } = Engine.getIndependentTeacherTasks(facultyId);
+
+    const subjectRequestIds = new Set(subjectAttendanceRecords.map((s) => s.request_id));
+    const subjectRequests = Engine.getRequests().filter(
+      (r) =>
+        subjectRequestIds.has(r.id) &&
+        Engine.isDepartmentMatch(faculty.department_id || faculty.department, r.department)
+    );
+
     const assignedStudentIds = new Set(facultyRequests.map((r) => r.student_id));
+    const subjectStudentIds = new Set(subjectAttendanceRecords.map((s) => s.student_id));
     const allProfiles = Engine.getProfiles();
     // Exclude unrelated departmental student records (Section 32.C)
     const students = allProfiles.filter(
       (p) =>
         p.role === 'student' &&
         Engine.isDepartmentMatch(faculty.department_id || faculty.department, p.department_id || p.department) &&
-        (p.assigned_faculty_id === facultyId || assignedStudentIds.has(p.id))
+        (p.assigned_faculty_id === facultyId || assignedStudentIds.has(p.id) || subjectStudentIds.has(p.id))
     );
     const studentIds = new Set(students.map((s) => s.id));
+    const advisorStudentIds = new Set(
+      students
+        .filter((s) => s.assigned_faculty_id === facultyId || assignedStudentIds.has(s.id))
+        .map((s) => s.id)
+    );
 
     const academicRecords = Engine.getAcademicRecords().filter(
       (r) => studentIds.has(r.student_id)
     );
-    const allPayments = Engine.getPayments();
-    const pendingPayments = allPayments.filter(
-      (p) => p.verification_status === 'PENDING_REVIEW' && studentIds.has(p.student_id)
-    );
+    const facultyPayQueue = Engine.getDepartmentPaymentQueue(facultyId);
+    const pendingPayments = facultyPayQueue.pendingPayments;
 
-    const subjectAttendanceRecords = Engine.getSubjectAttendanceForFaculty(facultyId);
+    const reviewTasks = Engine.getFacultyReviewTasks(facultyId);
+    const facultyAssignments = Engine.getRequestFacultyAssignments(undefined, facultyId);
+    const assignedSubjects = Engine.getTeacherAssignedSubjects(facultyId);
+
+    const independentRequestStatuses: Record<string, IndependentTeacherRequestSummary> = {};
+    [...facultyRequests, ...subjectRequests].forEach((r) => {
+      if (!independentRequestStatuses[r.id]) {
+        const summary = Engine.getTeacherRequestStatus(r.id, facultyId);
+        if (summary) independentRequestStatuses[r.id] = summary;
+      }
+    });
 
     return {
       requests: facultyRequests,
+      subjectRequests,
       academicRecords,
       pendingPayments,
+      reviewedPayments: facultyPayQueue.reviewedPayments,
+      paymentHistory: facultyPayQueue.allPayments,
       students,
       subjectAttendanceRecords,
+      pendingSubjectTasks,
+      completedSubjectTasks,
+      teacherDecisions,
+      reviewTasks,
+      facultyAssignments,
+      assignedSubjects,
+      independentRequestStatuses,
+      commonQr: Engine.getCommonPaymentQr(),
     };
   },
 
@@ -664,6 +830,7 @@ export const api = {
     facultyId: string;
     decision: 'APPROVE' | 'REJECT' | 'CORRECTION_REQUIRED';
     remarks?: string;
+    rejectionCategory?: RejectionCategoryType;
   }): Promise<{ subjectRecord: SubjectAttendanceRecord; request: NoDueRequest }> {
     return Engine.processSubjectTeacherDecision(params);
   },
@@ -684,13 +851,15 @@ export const api = {
   async rejectSubjectAttendance(
     subjectRecordId: string,
     facultyId: string,
-    remarks?: string
+    remarks?: string,
+    rejectionCategory: RejectionCategoryType = 'other'
   ): Promise<{ subjectRecord: SubjectAttendanceRecord; request: NoDueRequest }> {
     return Engine.processSubjectTeacherDecision({
       subjectRecordId,
       facultyId,
       decision: 'REJECT',
       remarks,
+      rejectionCategory,
     });
   },
 
@@ -707,8 +876,20 @@ export const api = {
     });
   },
 
-  async getTeacherApprovalDecisions(requestId?: string, subjectRecordId?: string): Promise<TeacherApprovalDecision[]> {
-    return Engine.getTeacherApprovalDecisions(requestId, subjectRecordId);
+  async getTeacherApprovalDecisions(
+    requestId?: string,
+    subjectRecordId?: string,
+    facultyId?: string
+  ): Promise<TeacherApprovalDecision[]> {
+    return Engine.getTeacherApprovalDecisions(requestId, subjectRecordId, facultyId);
+  },
+
+  async getTeacherApprovalDecisionsForFaculty(facultyId: string): Promise<TeacherApprovalDecision[]> {
+    return Engine.getTeacherApprovalDecisionsForFaculty(facultyId);
+  },
+
+  async getIndependentTeacherTasks(facultyId: string) {
+    return Engine.getIndependentTeacherTasks(facultyId);
   },
 
   async recalculateOverallAttendance(
@@ -732,6 +913,7 @@ export const api = {
     requestId: string;
     newFacultyId?: string;
     newFacultyIds?: string[];
+    subjectAssignments?: SubjectTeacherSelection[];
     userId: string;
     role: 'student' | 'admin';
     reason?: string;
@@ -739,8 +921,33 @@ export const api = {
     return Engine.reassignTeacher(params);
   },
 
-  async getSubjects(departmentIdOrName?: string, semester?: number, academicYear?: string) {
+  async getSubjects(departmentIdOrName?: string, semester?: number, academicYear?: string): Promise<Subject[]> {
     return Engine.getSubjects(departmentIdOrName, semester, academicYear);
+  },
+
+  async createSubject(params: {
+    code: string;
+    name: string;
+    departmentId: string;
+    departmentName: string;
+    semester: number;
+    academicYear?: string;
+    credits?: number;
+  }): Promise<Subject> {
+    return Engine.createSubject(params);
+  },
+
+  async assignFacultyToSubject(params: {
+    facultyId: string;
+    subjectId: string;
+    semester?: number;
+    academicYear?: string;
+  }) {
+    return Engine.assignFacultyToSubject(params);
+  },
+
+  async getStaffSubjectAssignments(facultyId?: string, subjectId?: string) {
+    return Engine.getStaffSubjectAssignments(facultyId, subjectId);
   },
 
   async getRequestFacultyAssignments(requestId?: string, facultyId?: string) {
@@ -797,6 +1004,22 @@ export const api = {
     return Engine.getClearanceDataForAuthority(authority, userId);
   },
 
+  async getDepartmentPaymentQueue(reviewerId: string) {
+    return Engine.getDepartmentPaymentQueue(reviewerId);
+  },
+
+  async getActiveQrForDepartment(departmentIdOrName?: string) {
+    return Engine.getActiveQrForDepartment(departmentIdOrName) || null;
+  },
+
+  async getActiveQrForAuthority(authority: AuthorityType, departmentIdOrName?: string) {
+    return Engine.getActiveQrForAuthority(authority, departmentIdOrName) || null;
+  },
+
+  async getPaymentQrs(): Promise<PaymentQrConfig[]> {
+    return Engine.getPaymentQrs();
+  },
+
   async processClearanceDecision(params: {
     itemId: string;
     reviewerId: string;
@@ -829,6 +1052,28 @@ export const api = {
     return Engine.processHodFinalClearance(params);
   },
 
+  async getCommonPaymentQr(): Promise<PaymentQrConfig | null> {
+    return Engine.getCommonPaymentQr();
+  },
+
+  async saveCommonPaymentQr(
+    params: {
+      title?: string;
+      upi_id: string;
+      qr_image_url: string;
+      instructions: string;
+      account_details?: string;
+      is_active?: boolean;
+    },
+    hodId: string
+  ): Promise<PaymentQrConfig> {
+    return Engine.saveCommonPaymentQr(params, hodId);
+  },
+
+  async getAuditLogs(): Promise<AuditLog[]> {
+    return Engine.getAuditLogs();
+  },
+
   // ----------------------------------------------------------------------------
   // ADMIN MODULE (Section 4, 11, 13)
   // ----------------------------------------------------------------------------
@@ -838,6 +1083,7 @@ export const api = {
       departments: Engine.getDepartments(),
       academicPeriods: Engine.getAcademicPeriods(),
       paymentQrs: Engine.getPaymentQrs(),
+      commonQr: Engine.getCommonPaymentQr(),
       auditLogs: Engine.getAuditLogs(),
       settings: Engine.getSettings(),
       requests: Engine.getRequests(),
@@ -848,8 +1094,28 @@ export const api = {
     return Engine.updateProfileStatus(userId, is_active, adminId);
   },
 
-  async savePaymentQr(qr: Partial<PaymentQrConfig> & { authority: 'library' | 'accounts' | 'lab'; title: string; upi_id: string; instructions: string }, adminId: string): Promise<PaymentQrConfig> {
+  async savePaymentQr(
+    qr: Partial<PaymentQrConfig> & {
+      authority: AuthorityType;
+      title: string;
+      upi_id: string;
+      instructions: string;
+    },
+    adminId: string
+  ): Promise<PaymentQrConfig> {
     return Engine.savePaymentQr(qr, adminId);
+  },
+
+  async togglePaymentQrActive(qrId: string, isActive: boolean, adminId: string): Promise<PaymentQrConfig> {
+    return Engine.togglePaymentQrActive(qrId, isActive, adminId);
+  },
+
+  async getCondonationRule(): Promise<boolean> {
+    return Engine.getCondonationRule();
+  },
+
+  async updateCondonationRule(allowed: boolean, adminId: string): Promise<boolean> {
+    return Engine.updateCondonationRule(allowed, adminId);
   },
 
   // ----------------------------------------------------------------------------

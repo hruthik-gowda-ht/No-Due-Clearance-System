@@ -7,6 +7,8 @@
 import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { KeyRound, ShieldAlert, CheckCircle2, Lock, LogOut } from 'lucide-react';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
+import { PasswordRequirements, PasswordInput } from './PasswordRequirements';
 
 export const PasswordChangeModal: React.FC = () => {
   const { user, changePassword, logout } = useAuth();
@@ -23,6 +25,8 @@ export const PasswordChangeModal: React.FC = () => {
     return null;
   }
 
+  const newPasswordEval = evaluatePasswordPolicy(newPassword.trim());
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -37,8 +41,8 @@ export const PasswordChangeModal: React.FC = () => {
       return;
     }
 
-    if (!cleanNew || cleanNew.length < 6) {
-      setErrorMsg('New password must be at least 6 characters long.');
+    if (!newPasswordEval.isValid) {
+      setErrorMsg(newPasswordEval.errorMessage || 'New password does not meet security requirements.');
       return;
     }
 
@@ -55,7 +59,7 @@ export const PasswordChangeModal: React.FC = () => {
     try {
       setIsLoading(true);
       await changePassword(cleanCurr, cleanNew);
-      setSuccessMsg('Your permanent password has been saved. Entering Admin Console...');
+      setSuccessMsg('Your permanent password has been saved. Continuing...');
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to update password. Please verify your current password.');
     } finally {
@@ -66,9 +70,9 @@ export const PasswordChangeModal: React.FC = () => {
   return (
     <div
       id="modal-change-temp-password"
-      className="fixed inset-0 z-[100] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
     >
-      <div className="glass-panel max-w-lg w-full rounded-3xl p-6 sm:p-8 border border-amber-500/40 shadow-2xl space-y-6 animate-in fade-in zoom-in-95">
+      <div className="glass-panel max-w-lg w-full rounded-3xl p-6 sm:p-8 border border-amber-500/40 shadow-2xl space-y-6 animate-in fade-in zoom-in-95 my-8">
         <div className="flex items-start gap-4">
           <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex-shrink-0">
             <KeyRound className="w-6 h-6" />
@@ -80,8 +84,8 @@ export const PasswordChangeModal: React.FC = () => {
               </h2>
             </div>
             <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-              Institutional Security Policy (Section 30): Your administrator account (
-              <span className="text-amber-300 font-mono font-semibold">{user.email}</span>) was initialized with temporary credentials. You must establish a secure permanent password before accessing administrative tools.
+              Institutional Security Policy: Your account (
+              <span className="text-amber-300 font-mono font-semibold">{user.email}</span>) currently requires a permanent password update before continuing.
             </p>
           </div>
         </div>
@@ -105,54 +109,49 @@ export const PasswordChangeModal: React.FC = () => {
             <label className="block text-xs font-semibold text-slate-300 mb-1">
               Current Temporary Password
             </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-              <input
-                id="input-current-password"
-                type="password"
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="Enter current temporary password"
-                className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500"
-              />
-            </div>
+            <PasswordInput
+              id="input-current-password"
+              required
+              value={currentPassword}
+              onChange={setCurrentPassword}
+              placeholder="Enter current temporary password"
+              autoComplete="current-password"
+              leadingIcon={<Lock className="w-4 h-4" />}
+              className="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500"
+            />
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1">
               New Permanent Password
             </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-              <input
-                id="input-new-password"
-                type="password"
-                required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
-                className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500"
-              />
-            </div>
+            <PasswordInput
+              id="input-new-password"
+              required
+              value={newPassword}
+              onChange={setNewPassword}
+              placeholder="Minimum 12 characters with A-Z, a-z, 0-9, !@#$%^&*"
+              autoComplete="new-password"
+              leadingIcon={<Lock className="w-4 h-4" />}
+              className="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500"
+            />
+            <PasswordRequirements password={newPassword.trim()} idPrefix="change-pwd" />
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1">
               Confirm New Password
             </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-              <input
-                id="input-confirm-password"
-                type="password"
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter new permanent password"
-                className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500"
-              />
-            </div>
+            <PasswordInput
+              id="input-confirm-password"
+              required
+              value={confirmPassword}
+              onChange={setConfirmPassword}
+              placeholder="Re-enter new permanent password"
+              autoComplete="new-password"
+              leadingIcon={<Lock className="w-4 h-4" />}
+              className="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500"
+            />
           </div>
 
           <div className="pt-2 flex items-center justify-between border-t border-slate-800">
@@ -168,8 +167,8 @@ export const PasswordChangeModal: React.FC = () => {
             <button
               id="btn-update-temp-password"
               type="submit"
-              disabled={isLoading}
-              className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs shadow-lg shadow-amber-500/20 transition flex items-center gap-2"
+              disabled={isLoading || !newPasswordEval.isValid}
+              className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-bold text-xs shadow-lg shadow-amber-500/20 transition flex items-center gap-2"
             >
               {isLoading ? (
                 <>

@@ -10,10 +10,13 @@
 // ==============================================================================
 
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Engine } from '../services/store';
-import { Department, UserRole } from '../types/database';
+import { Department, UserRole, TeacherSubjectInput } from '../types/database';
+import { TeacherSubjectAssignmentsEditor } from '../components/TeacherSubjectAssignmentsEditor';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
+import { PasswordRequirements, PasswordInput } from '../components/PasswordRequirements';
 import {
   GraduationCap,
   KeyRound,
@@ -31,7 +34,6 @@ import {
   HelpCircle,
   X,
   Briefcase,
-  Layers,
   BookOpen,
   Hash,
   ShieldAlert,
@@ -114,7 +116,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
   const [staffRegDesignation, setStaffRegDesignation] = useState('Assistant Professor');
   const [staffRegCustomDesignation, setStaffRegCustomDesignation] = useState('');
   const [staffRegAcademicYear, setStaffRegAcademicYear] = useState('2026-2027');
-  const [staffRegSubjects, setStaffRegSubjects] = useState('');
+  const [staffRegSubjectAssignments, setStaffRegSubjectAssignments] = useState<TeacherSubjectInput[]>([]);
   const [staffRegSemester, setStaffRegSemester] = useState<number>(5);
   const [staffRegResponsibilities, setStaffRegResponsibilities] = useState<string[]>([
     'Academic verification',
@@ -130,6 +132,9 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
+
+  const regPasswordEval = evaluatePasswordPolicy(regPassword);
+  const staffRegPasswordEval = evaluatePasswordPolicy(staffRegPassword);
 
   useEffect(() => {
     const depts = Engine.getDepartments().filter((d) => d.is_active);
@@ -261,8 +266,8 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
       setLocalError('Please select your academic department.');
       return;
     }
-    if (regPassword.length < 6) {
-      setLocalError('Password must be at least 6 characters long.');
+    if (!regPasswordEval.isValid) {
+      setLocalError(regPasswordEval.errorMessage || 'Password does not satisfy all security requirements.');
       return;
     }
     if (regPassword !== regConfirmPassword) {
@@ -317,8 +322,8 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
       setLocalError('Please enter a valid institutional email address.');
       return;
     }
-    if (staffRegPassword.length < 6) {
-      setLocalError('Password must be at least 6 characters long.');
+    if (!staffRegPasswordEval.isValid) {
+      setLocalError(staffRegPasswordEval.errorMessage || 'Password does not satisfy all security requirements.');
       return;
     }
     if (staffRegPassword !== staffRegConfirmPassword) {
@@ -340,11 +345,9 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
       return;
     }
 
-    // Split subjects if provided
-    const subjectList = staffRegSubjects
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
+    const subjectList = Array.from(
+      new Set(staffRegSubjectAssignments.map((a) => a.subject_name.trim()).filter(Boolean))
+    );
 
     try {
       setIsLoading(true);
@@ -359,7 +362,8 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
         designation: finalDesignation,
         academicYear: staffRegAcademicYear,
         subjects: subjectList,
-        semester: staffRegCategory === 'faculty' ? staffRegSemester : undefined,
+        semester: staffRegCategory === 'faculty' ? (staffRegSubjectAssignments[0]?.semester || staffRegSemester) : undefined,
+        subjectAssignments: staffRegCategory === 'faculty' ? staffRegSubjectAssignments : undefined,
         responsibilities: staffRegResponsibilities,
       });
 
@@ -378,95 +382,129 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
 
   return (
     <div className="min-h-[calc(100vh-4rem)] flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
-      {/* Background ambient lighting */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"></div>
-      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-600/10 rounded-full blur-3xl pointer-events-none"></div>
+      {/* Subtle page-level spotlight behind portal */}
+      <div className="absolute top-12 left-1/4 w-[28rem] h-[28rem] bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-12 right-1/4 w-[28rem] h-[28rem] bg-indigo-600/10 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="sm:mx-auto sm:w-full sm:max-w-2xl text-center mb-6 relative z-10">
-        <h1 className="text-2xl sm:text-3xl font-black text-slate-100 tracking-tight">
-          Cauvery Institute of Technology
-        </h1>
-        <p className="text-xs uppercase font-bold text-blue-400 tracking-widest mt-1">
-          Affiliated to VTU • Academic Year 2026–2027
-        </p>
-        <p className="text-xs sm:text-sm text-slate-400 mt-1">
-          College No-Due Clearance Management System
-        </p>
-      </div>
-
-      <div className="sm:mx-auto sm:w-full sm:max-w-2xl relative z-10">
-        <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/80 shadow-2xl">
-          {/* Section 28.A: Four Explicit Authentication Options */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800 mb-6 gap-1">
-            <button
-              type="button"
-              id="tab-student-login"
-              onClick={() => {
-                setAuthOption('student_login');
-                setLocalError(null);
-                setLocalSuccess(null);
-              }}
-              className={`py-2 px-2 text-[11px] font-bold rounded-xl transition text-center flex items-center justify-center gap-1.5 ${
-                authOption === 'student_login'
-                  ? 'bg-blue-600 text-white shadow-md font-extrabold'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-              }`}
-            >
-              <LogIn className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>Student Login</span>
-            </button>
-            <button
-              type="button"
-              id="tab-student-register"
-              onClick={() => {
-                setAuthOption('student_register');
-                setLocalError(null);
-                setLocalSuccess(null);
-              }}
-              className={`py-2 px-2 text-[11px] font-bold rounded-xl transition text-center flex items-center justify-center gap-1.5 ${
-                authOption === 'student_register'
-                  ? 'bg-blue-600 text-white shadow-md font-extrabold'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>Create Student Account</span>
-            </button>
-            <button
-              type="button"
-              id="tab-staff-login"
-              onClick={() => {
-                setAuthOption('staff_login');
-                setLocalError(null);
-                setLocalSuccess(null);
-              }}
-              className={`py-2 px-2 text-[11px] font-bold rounded-xl transition text-center flex items-center justify-center gap-1.5 ${
-                authOption === 'staff_login'
-                  ? 'bg-blue-600 text-white shadow-md font-extrabold'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-              }`}
-            >
-              <LogIn className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>Staff Login</span>
-            </button>
-            <button
-              type="button"
-              id="tab-staff-register"
-              onClick={() => {
-                setAuthOption('staff_register');
-                setLocalError(null);
-                setLocalSuccess(null);
-              }}
-              className={`py-2 px-2 text-[11px] font-bold rounded-xl transition text-center flex items-center justify-center gap-1.5 ${
-                authOption === 'staff_register'
-                  ? 'bg-blue-600 text-white shadow-md font-extrabold'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>Create Staff Account</span>
-            </button>
+      <div className="max-w-6xl mx-auto w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center relative z-10 animate-in fade-in">
+        {/* Left Column: Institutional Brand Identity */}
+        <div className="lg:col-span-5 space-y-6 text-center lg:text-left">
+          <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/25 text-[11px] font-bold uppercase tracking-widest text-blue-300 shadow-sm">
+            <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
+            <span>Affiliated to VTU • Academic Year 2026–2027</span>
           </div>
+
+          <div className="flex flex-col items-center lg:items-start gap-3">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 via-blue-500 to-indigo-600 flex items-center justify-center shadow-xl shadow-blue-500/30 border border-white/20">
+              <GraduationCap className="w-8 h-8 text-white" />
+            </div>
+            <div>
+              <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight leading-tight">
+                Cauvery Institute of Technology
+              </h1>
+              <p className="text-sm sm:text-base font-semibold bg-gradient-to-r from-blue-300 via-indigo-200 to-cyan-300 bg-clip-text text-transparent mt-1.5">
+                College No-Due Clearance Management System
+              </p>
+            </div>
+          </div>
+
+          {/* Public Lookup Quick Card */}
+          <Link
+            to="/verify"
+            className="glass-card rounded-2xl p-4 flex items-center justify-between gap-3 group text-left border-emerald-500/20 hover:border-emerald-400/40"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center flex-shrink-0">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-slate-100 group-hover:text-emerald-300 transition-colors">
+                  Public Clearance Verification Portal
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Authenticate a student Verification ID instantly
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-300 group-hover:translate-x-0.5 transition-all flex-shrink-0" />
+          </Link>
+        </div>
+
+        {/* Right Column: Interactive Auth Monolith */}
+        <div className="lg:col-span-7 w-full max-w-2xl mx-auto lg:max-w-none">
+          <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/70 shadow-2xl relative overflow-hidden">
+            <div className="absolute top-0 left-8 right-8 h-px bg-gradient-to-r from-transparent via-blue-400/50 to-transparent pointer-events-none" />
+            {/* Section 28.A: Four Explicit Authentication Options */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 p-1.5 rounded-2xl bg-slate-950/85 border border-slate-800/90 shadow-inner mb-6 gap-1.5">
+              <button
+                type="button"
+                id="tab-student-login"
+                onClick={() => {
+                  setAuthOption('student_login');
+                  setLocalError(null);
+                  setLocalSuccess(null);
+                }}
+                className={`py-2.5 px-2 text-[11px] font-bold rounded-xl transition-all duration-200 text-center flex items-center justify-center gap-1.5 ${
+                  authOption === 'student_login'
+                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/40 font-extrabold border border-white/15'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+                }`}
+              >
+                <LogIn className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>Student Login</span>
+              </button>
+              <button
+                type="button"
+                id="tab-student-register"
+                onClick={() => {
+                  setAuthOption('student_register');
+                  setLocalError(null);
+                  setLocalSuccess(null);
+                }}
+                className={`py-2.5 px-2 text-[11px] font-bold rounded-xl transition-all duration-200 text-center flex items-center justify-center gap-1.5 ${
+                  authOption === 'student_register'
+                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/40 font-extrabold border border-white/15'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>Create Student Account</span>
+              </button>
+              <button
+                type="button"
+                id="tab-staff-login"
+                onClick={() => {
+                  setAuthOption('staff_login');
+                  setLocalError(null);
+                  setLocalSuccess(null);
+                }}
+                className={`py-2.5 px-2 text-[11px] font-bold rounded-xl transition-all duration-200 text-center flex items-center justify-center gap-1.5 ${
+                  authOption === 'staff_login'
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg shadow-indigo-900/40 font-extrabold border border-white/15'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+                }`}
+              >
+                <LogIn className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>Staff Login</span>
+              </button>
+              <button
+                type="button"
+                id="tab-staff-register"
+                onClick={() => {
+                  setAuthOption('staff_register');
+                  setLocalError(null);
+                  setLocalSuccess(null);
+                }}
+                className={`py-2.5 px-2 text-[11px] font-bold rounded-xl transition-all duration-200 text-center flex items-center justify-center gap-1.5 ${
+                  authOption === 'staff_register'
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg shadow-indigo-900/40 font-extrabold border border-white/15'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>Create Staff Account</span>
+              </button>
+            </div>
 
           {/* Hidden aliases for backwards compatibility with legacy tests */}
           <div className="sr-only">
@@ -507,7 +545,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
           {/* ================================================================ */}
           {authOption === 'student_login' && (
             <form onSubmit={handleStudentLogin} className="space-y-4 animate-in fade-in">
-              <div className="text-center pb-2 border-b border-slate-800">
+              <div className="text-center pb-3 border-b border-slate-800/80">
                 <h2 className="text-base font-bold text-slate-100 flex items-center justify-center gap-2">
                   <GraduationCap className="w-4 h-4 text-blue-400" />
                   Student Clearance Sign In
@@ -533,7 +571,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                     value={registrationNumber}
                     onChange={(e) => setRegistrationNumber(e.target.value.toUpperCase())}
                     placeholder="e.g. 1CR24CS099"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm font-mono uppercase tracking-wider focus:outline-none focus:border-blue-500"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm font-mono uppercase tracking-wider focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
@@ -554,25 +592,23 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                     Forgot Password?
                   </button>
                 </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                  <input
-                    id="student-password"
-                    type="password"
-                    required
-                    value={studentPassword}
-                    onChange={(e) => setStudentPassword(e.target.value)}
-                    placeholder="••••••••••••"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
-                  />
-                </div>
+                <PasswordInput
+                  id="student-password"
+                  required
+                  value={studentPassword}
+                  onChange={setStudentPassword}
+                  placeholder="••••••••••••"
+                  autoComplete="current-password"
+                  leadingIcon={<Lock className="w-4 h-4" />}
+                  className="w-full py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                />
               </div>
 
               <button
                 type="submit"
                 id="btn-student-login"
                 disabled={isLoading}
-                className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm shadow-lg shadow-blue-900/30 transition flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
+                className="btn-shine w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-sm shadow-lg shadow-blue-900/40 border border-white/10 transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
               >
                 <span>{isLoading ? 'Authenticating...' : 'Sign In as Student'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -598,7 +634,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
           {/* ================================================================ */}
           {authOption === 'student_register' && (
             <form onSubmit={handleStudentSignUp} className="space-y-3.5 animate-in fade-in">
-              <div className="text-center pb-2 border-b border-slate-800">
+              <div className="text-center pb-3 border-b border-slate-800/80">
                 <h2 className="text-base font-bold text-slate-100 flex items-center justify-center gap-2">
                   <GraduationCap className="w-4 h-4 text-blue-400" />
                   Create Student Account
@@ -620,7 +656,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                     value={regFullName}
                     onChange={(e) => setRegFullName(e.target.value)}
                     placeholder="e.g. Kavya Murthy"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
@@ -637,7 +673,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                     value={regRegistrationNumber}
                     onChange={(e) => setRegRegistrationNumber(e.target.value.toUpperCase())}
                     placeholder="e.g. 1CR24CS099"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm font-mono uppercase tracking-wider focus:outline-none focus:border-blue-500"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm font-mono uppercase tracking-wider focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
@@ -652,7 +688,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                     required
                     value={regDepartmentId}
                     onChange={(e) => setRegDepartmentId(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
                   >
                     {departments.map((d) => (
                       <option key={d.id} value={d.id}>
@@ -671,7 +707,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                   <select
                     value={regAcademicYear}
                     onChange={(e) => setRegAcademicYear(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
                   >
                     <option value="2026-2027">2026–2027</option>
                     <option value="2025-2026">2025–2026</option>
@@ -685,7 +721,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                   <select
                     value={regSemester}
                     onChange={(e) => setRegSemester(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
                   >
                     {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
                       <option key={s} value={s}>
@@ -711,36 +747,47 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                         ? `${regRegistrationNumber.toLowerCase()}@cauvery.edu.in`
                         : 'e.g. student@cauvery.edu.in'
                     }
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider">
+                  <label
+                    htmlFor="student-reg-password"
+                    className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider"
+                  >
                     Password <span className="text-rose-400">*</span>
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
+                    id="student-reg-password"
                     required
                     value={regPassword}
-                    onChange={(e) => setRegPassword(e.target.value)}
-                    placeholder="Min 6 chars"
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                    onChange={setRegPassword}
+                    placeholder="Min 12 characters with A-Z, a-z, 0-9, !@#$%^&*"
+                    autoComplete="new-password"
+                    leadingIcon={<Lock className="w-4 h-4" />}
+                    className="w-full py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
                   />
+                  <PasswordRequirements password={regPassword} idPrefix="student-reg" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider">
+                  <label
+                    htmlFor="student-reg-confirm-password"
+                    className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider"
+                  >
                     Confirm Password <span className="text-rose-400">*</span>
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
+                    id="student-reg-confirm-password"
                     required
                     value={regConfirmPassword}
-                    onChange={(e) => setRegConfirmPassword(e.target.value)}
+                    onChange={setRegConfirmPassword}
                     placeholder="Re-enter password"
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                    autoComplete="new-password"
+                    leadingIcon={<Lock className="w-4 h-4" />}
+                    className="w-full py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
@@ -748,8 +795,8 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
               <button
                 type="submit"
                 id="btn-create-account"
-                disabled={isLoading}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-sm shadow-lg shadow-blue-900/30 transition flex items-center justify-center gap-2 disabled:opacity-50 mt-4"
+                disabled={isLoading || !regPasswordEval.isValid}
+                className="btn-shine w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-sm shadow-lg shadow-blue-900/40 border border-white/10 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed mt-4"
               >
                 <span>{isLoading ? 'Creating Account...' : 'Create Student Account'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -775,7 +822,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
           {/* ================================================================ */}
           {authOption === 'staff_login' && (
             <form onSubmit={handleStaffLogin} className="space-y-4 animate-in fade-in">
-              <div className="text-center pb-2 border-b border-slate-800">
+              <div className="text-center pb-3 border-b border-slate-800/80">
                 <h2 className="text-base font-bold text-slate-100 flex items-center justify-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-indigo-400" />
                   Staff & Officers Sign In
@@ -801,7 +848,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                     value={staffEmail}
                     onChange={(e) => setStaffEmail(e.target.value)}
                     placeholder="name@cauvery.edu.in"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
@@ -813,25 +860,23 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                 >
                   Staff Password <span className="text-indigo-400">*</span>
                 </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                  <input
-                    id="staff-password"
-                    type="password"
-                    required
-                    value={staffPassword}
-                    onChange={(e) => setStaffPassword(e.target.value)}
-                    placeholder="••••••••••••"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
+                <PasswordInput
+                  id="staff-password"
+                  required
+                  value={staffPassword}
+                  onChange={setStaffPassword}
+                  placeholder="••••••••••••"
+                  autoComplete="current-password"
+                  leadingIcon={<Lock className="w-4 h-4" />}
+                  className="w-full py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                />
               </div>
 
               <button
                 type="submit"
                 id="btn-staff-login"
                 disabled={isLoading}
-                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-lg shadow-indigo-900/30 transition flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
+                className="btn-shine w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-sm shadow-lg shadow-indigo-900/40 border border-white/10 transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
               >
                 <span>{isLoading ? 'Verifying Staff Access...' : 'Sign In as Staff'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -857,7 +902,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
           {/* ================================================================ */}
           {authOption === 'staff_register' && (
             <form onSubmit={handleStaffSignUp} className="space-y-4 animate-in fade-in">
-              <div className="text-center pb-2 border-b border-slate-800">
+              <div className="text-center pb-3 border-b border-slate-800/80">
                 <h2 className="text-base font-bold text-slate-100 flex items-center justify-center gap-2">
                   <Briefcase className="w-4 h-4 text-indigo-400" />
                   Staff Self-Registration & Role Configuration
@@ -919,7 +964,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                       value={staffRegName}
                       onChange={(e) => setStaffRegName(e.target.value)}
                       placeholder="e.g. Dr. Ramesh Babu"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
                     />
                   </div>
                 </div>
@@ -936,7 +981,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                       value={staffRegStaffId}
                       onChange={(e) => setStaffRegStaffId(e.target.value.toUpperCase())}
                       placeholder="e.g. CIT-FAC-102"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm font-mono uppercase tracking-wider focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm font-mono uppercase tracking-wider focus:outline-none focus:border-indigo-500"
                     />
                   </div>
                 </div>
@@ -954,7 +999,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                     value={staffRegEmail}
                     onChange={(e) => setStaffRegEmail(e.target.value)}
                     placeholder="e.g. ramesh.cse@cauvery.edu.in"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
@@ -971,7 +1016,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                       required
                       value={staffRegDeptId}
                       onChange={(e) => setStaffRegDeptId(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
                     >
                       {departments.map((d) => (
                         <option key={d.id} value={d.id}>
@@ -989,7 +1034,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                   <select
                     value={staffRegDesignation}
                     onChange={(e) => setStaffRegDesignation(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
                   >
                     <option value="Lecturer">Lecturer</option>
                     <option value="Assistant Professor">Assistant Professor</option>
@@ -1018,44 +1063,30 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
                     value={staffRegCustomDesignation}
                     onChange={(e) => setStaffRegCustomDesignation(e.target.value)}
                     placeholder="e.g. Lead Technical Instructor"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               )}
 
-              {/* 4. Role-Appropriate Teaching Scope (Faculty only) */}
+              {/* 4. Role-Appropriate Teaching Scope (Faculty only — supports multiple subjects across semesters) */}
               {staffRegCategory === 'faculty' && (
                 <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
-                  <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
-                    Teaching & Coursework Details
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <label className="block text-slate-400 mb-1">Subjects Taught</label>
-                      <input
-                        type="text"
-                        value={staffRegSubjects}
-                        onChange={(e) => setStaffRegSubjects(e.target.value)}
-                        placeholder="e.g. Operating Systems, Networks"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-400 mb-1">Semester Handled</label>
-                      <select
-                        value={staffRegSemester}
-                        onChange={(e) => setStaffRegSemester(Number(e.target.value))}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
-                      >
-                        {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
-                          <option key={s} value={s}>
-                            Semester {s}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
+                      Subjects Taught (Single or Multiple Semesters)
+                    </h3>
                   </div>
+                  <TeacherSubjectAssignmentsEditor
+                    assignments={staffRegSubjectAssignments}
+                    onChange={(next) => {
+                      setStaffRegSubjectAssignments(next);
+                      if (next[0]?.semester) setStaffRegSemester(next[0].semester);
+                    }}
+                    departmentIdOrName={staffRegDeptId}
+                    academicYear={staffRegAcademicYear}
+                    defaultSemester={staffRegSemester}
+                  />
                 </div>
               )}
 
@@ -1093,31 +1124,42 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
               </div>
 
               {/* 6. Password & Confirm Password */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider">
+                  <label
+                    htmlFor="staff-reg-password"
+                    className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider"
+                  >
                     Password <span className="text-rose-400">*</span>
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
+                    id="staff-reg-password"
                     required
                     value={staffRegPassword}
-                    onChange={(e) => setStaffRegPassword(e.target.value)}
-                    placeholder="Min 6 chars"
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                    onChange={setStaffRegPassword}
+                    placeholder="Min 12 characters with A-Z, a-z, 0-9, !@#$%^&*"
+                    autoComplete="new-password"
+                    leadingIcon={<Lock className="w-4 h-4" />}
+                    className="w-full py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
                   />
+                  <PasswordRequirements password={staffRegPassword} idPrefix="staff-reg" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider">
+                  <label
+                    htmlFor="staff-reg-confirm-password"
+                    className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider"
+                  >
                     Confirm Password <span className="text-rose-400">*</span>
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
+                    id="staff-reg-confirm-password"
                     required
                     value={staffRegConfirmPassword}
-                    onChange={(e) => setStaffRegConfirmPassword(e.target.value)}
+                    onChange={setStaffRegConfirmPassword}
                     placeholder="Re-enter password"
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                    autoComplete="new-password"
+                    leadingIcon={<Lock className="w-4 h-4" />}
+                    className="w-full py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
@@ -1126,8 +1168,8 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
               <button
                 type="submit"
                 id="btn-create-staff-account"
-                disabled={isLoading}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-sm shadow-lg shadow-indigo-900/30 transition flex items-center justify-center gap-2 disabled:opacity-50 mt-4"
+                disabled={isLoading || !staffRegPasswordEval.isValid}
+                className="btn-shine w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-sm shadow-lg shadow-indigo-900/40 border border-white/10 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed mt-4"
               >
                 <span>{isLoading ? 'Creating Staff Account...' : 'Create Staff Account'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -1147,6 +1189,7 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
               </div>
             </form>
           )}
+          </div>
         </div>
       </div>
 

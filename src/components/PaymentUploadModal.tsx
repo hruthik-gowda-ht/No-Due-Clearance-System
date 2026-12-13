@@ -1,21 +1,46 @@
 // ==============================================================================
+// CAUVERY INSTITUTE OF TECHNOLOGY (Affiliated to VTU)
 // COLLEGE NO-DUE CLEARANCE MANAGEMENT SYSTEM
-// PaymentUploadModal Component (Section 13, Step 4)
-// Student payment QR display & screenshot evidence upload
+// PaymentUploadModal Component (Department QR Payment & Evidence Submission)
 // ==============================================================================
 
-import React, { useState } from 'react';
-import { ClearanceItem } from '../types/database';
-import { Upload, X, QrCode, Copy, Check, AlertCircle, FileCheck, ShieldAlert } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { ClearanceItem, PaymentQrConfig, formatPaymentStatusLabel } from '../types/database';
+import {
+  Upload,
+  X,
+  QrCode,
+  Copy,
+  Check,
+  AlertCircle,
+  FileCheck,
+  ShieldAlert,
+  Building2,
+} from 'lucide-react';
+
+export interface PaymentUploadTarget {
+  clearanceItemId: string;
+  requestId?: string;
+  requestCode?: string;
+  authorityLabel: string;
+  departmentName?: string;
+  paymentAmount: number;
+  paymentQr?: PaymentQrConfig;
+  paymentInstructions?: string;
+  paymentStatus?: string;
+  rejectionReason?: string;
+}
 
 interface PaymentUploadModalProps {
   isOpen: boolean;
   onClose: () => void;
-  item: ClearanceItem;
+  item?: ClearanceItem | null;
+  target?: PaymentUploadTarget | null;
   studentId: string;
   onSuccess: () => void;
   onSubmit: (params: {
     clearanceItemId: string;
+    requestId?: string;
     studentId: string;
     amount: number;
     screenshotUrl: string;
@@ -28,6 +53,7 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
   isOpen,
   onClose,
   item,
+  target,
   studentId,
   onSuccess,
   onSubmit,
@@ -39,10 +65,33 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (isOpen) {
+      setScreenshotDataUrl('');
+      setTransactionRef('');
+      setNotes('');
+      setError(null);
+    }
+  }, [isOpen, item?.id, target?.clearanceItemId]);
 
-  const qr = item.payment_qr;
-  const amount = item.payment_amount || 0;
+  if (!isOpen || (!item && !target)) return null;
+
+  const resolvedId = target?.clearanceItemId || item!.id;
+  const resolvedRequestId = target?.requestId || item?.request_id;
+  const qr = target?.paymentQr || item?.payment_qr;
+  const amount = target?.paymentAmount ?? item?.payment_amount ?? 0;
+  const instructions =
+    target?.paymentInstructions ||
+    item?.payment_instructions ||
+    qr?.instructions ||
+    'Scan the institutional UPI QR code, complete the payment, and upload a screenshot with the UTR / Transaction Reference visible.';
+  const authorityLabel = target?.authorityLabel || `${(item?.authority || 'department').toUpperCase()} CLEARANCE`;
+  const departmentName = target?.departmentName || item?.payment_department || qr?.department_name;
+  const paymentStatus = target?.paymentStatus || item?.payment_status;
+  const rejectionReason =
+    target?.rejectionReason || item?.latest_submission?.rejection_reason || item?.latest_submission?.reviewer_remarks;
+  const isResubmission = (paymentStatus || '').toUpperCase() === 'REJECTED';
+  const qrDisabledOrMissing = !qr || !qr.is_active || !qr.qr_image_url?.trim();
 
   const handleCopyUpi = () => {
     if (qr?.upi_id) {
@@ -57,7 +106,6 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Rule Section 13 Step 4: Validate file type and 5MB max size
     const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!validTypes.includes(file.type)) {
       setError('Invalid file format. Please upload a JPEG, PNG, or WebP screenshot.');
@@ -78,168 +126,226 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+
+    if (qrDisabledOrMissing) {
+      setError('This department payment option is currently disabled by Administrator.');
+      return;
+    }
+
     if (!screenshotDataUrl) {
-      setError('Please select or drop a payment screenshot image.');
+      setError('Please upload a payment confirmation screenshot before submitting.');
+      return;
+    }
+
+    if (!transactionRef.trim()) {
+      setError('Please enter your UPI / UTR Transaction Reference number.');
       return;
     }
 
     try {
       setIsSubmitting(true);
-      setError(null);
       await onSubmit({
-        clearanceItemId: item.id,
+        clearanceItemId: resolvedId,
+        requestId: resolvedRequestId,
         studentId,
         amount,
         screenshotUrl: screenshotDataUrl,
         transactionReference: transactionRef.trim(),
-        notes: notes.trim(),
+        notes: notes.trim() || undefined,
       });
       onSuccess();
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Failed to upload payment evidence.');
+      setError(err.message || 'Failed to submit payment evidence.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-in fade-in">
-      <div className="relative w-full max-w-2xl glass-panel rounded-2xl border border-blue-500/30 p-6 shadow-2xl overflow-y-auto max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+      <div className="relative w-full max-w-2xl glass-panel rounded-2xl border border-slate-700/80 p-6 shadow-2xl overflow-y-auto max-h-[92vh]">
         <div className="flex items-center justify-between pb-4 border-b border-slate-700/60 mb-5">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-blue-500/20 text-blue-400 border border-blue-500/30">
+            <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30">
               <QrCode className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-lg font-bold text-slate-100">
-                Settle {item.authority.toUpperCase()} Dues & Fine
+                {isResubmission ? 'Resubmit Payment Evidence' : 'Department Payment & Receipt Upload'}
               </h3>
-              <p className="text-xs text-slate-400">Step 3 & 4: External Payment & Screenshot Verification</p>
+              <p className="text-xs text-slate-400">
+                {authorityLabel}
+                {departmentName ? ` • ${departmentName}` : ''}
+                {paymentStatus ? ` • Status: ${formatPaymentStatusLabel(paymentStatus)}` : ''}
+              </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition"
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        {isResubmission && rejectionReason && (
+          <div className="mb-4 p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-200 space-y-1">
+            <p className="font-bold text-rose-300">Previous Payment Submission Rejected</p>
+            <p>Reason: &quot;{rejectionReason}&quot; — Please upload corrected payment evidence below. Your original Request ID and prior payment history will be preserved.</p>
+          </div>
+        )}
+
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-950/40 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <div className="mb-4 p-3 rounded-xl bg-rose-950/50 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-400" />
             <span>{error}</span>
           </div>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-          {/* Left: QR Code & Payment Details */}
-          <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-700 flex flex-col items-center text-center">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-              Official Payment QR
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Left Side: Department QR & Payment Instructions */}
+          <div className="p-5 rounded-xl bg-slate-900/90 border border-slate-700/80 flex flex-col items-center text-center space-y-3">
+            {departmentName && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/30 text-[10px] font-bold text-blue-300">
+                <Building2 className="w-3 h-3" /> Responsible Department: {departmentName}
+              </span>
+            )}
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              {qr?.is_common ? 'Common Institutional Payment QR' : qr?.title || 'Institutional Payment QR'}
             </span>
-            <div className="p-2 bg-white rounded-xl shadow-lg mb-3">
-              <img
-                src={qr?.qr_image_url || `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=upi://pay?pa=${qr?.upi_id || 'dues@college'}&pn=CollegeDues`}
-                alt="Payment QR"
-                className="w-44 h-44 object-contain"
-              />
+
+            {!qr || !qr.is_active ? (
+              <div className="p-6 rounded-xl bg-rose-950/30 border border-rose-500/40 text-xs text-rose-300 space-y-2">
+                <AlertCircle className="w-6 h-6 mx-auto text-rose-400" />
+                <p className="font-bold">Payment Option Disabled or Not Configured</p>
+                <p className="text-[11px] text-rose-200/80">
+                  The active institutional payment QR code has not been enabled yet. Please contact your Head of Department or Administration.
+                </p>
+              </div>
+            ) : qr.qr_image_url && qr.qr_image_url.trim() ? (
+              <div className="p-3 bg-white rounded-xl shadow-lg">
+                <img
+                  src={qr.qr_image_url}
+                  alt="Institutional Payment QR Code"
+                  className="w-44 h-44 object-contain"
+                />
+              </div>
+            ) : (
+              <div className="p-5 rounded-xl bg-slate-950 border border-amber-500/40 text-xs text-amber-200 space-y-1.5">
+                <QrCode className="w-8 h-8 mx-auto text-amber-400" />
+                <p className="font-bold">QR Code Not Yet Configured</p>
+                <p className="text-[11px] text-slate-400">
+                  The Head of Department has not uploaded the common institutional UPI QR code image yet.
+                </p>
+              </div>
+            )}
+
+            <div className="w-full p-2.5 rounded-lg bg-slate-800/80 border border-slate-700 text-xs space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>Applicable Department</span>
+                <span className="font-semibold text-slate-200">{departmentName || authorityLabel}</span>
+              </div>
+              <div className="flex items-center justify-between pt-1 border-t border-slate-700/70">
+                <span className="text-slate-400 text-[11px]">Applicable Amount</span>
+                <span className="text-lg font-bold text-emerald-400 font-mono">
+                  ₹ {amount.toFixed(2)}
+                </span>
+              </div>
             </div>
-            <div className="text-xl font-bold text-emerald-400 mb-1">
-              ₹ {amount.toFixed(2)}
-            </div>
-            <p className="text-xs font-semibold text-slate-300 mb-2">{qr?.title || `${item.authority} Counter`}</p>
 
             {qr?.upi_id && (
-              <div className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300 mb-2">
-                <span className="truncate">{qr.upi_id}</span>
+              <div className="w-full flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-800/80 border border-slate-700 text-xs">
+                <span className="font-mono text-slate-200 truncate">{qr.upi_id}</span>
                 <button
                   type="button"
                   onClick={handleCopyUpi}
-                  className="ml-2 text-blue-400 hover:text-blue-300 flex items-center gap-1 font-sans text-[11px]"
+                  className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-700 transition"
+                  title="Copy UPI ID"
                 >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Copied' : 'Copy'}
+                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
                 </button>
               </div>
             )}
 
-            {qr?.instructions && (
-              <p className="text-[11px] text-slate-400 italic mt-1 leading-relaxed">
-                "{qr.instructions}"
+            {qr?.account_details && (
+              <p className="text-[10px] text-slate-400 font-mono leading-relaxed">
+                {qr.account_details}
               </p>
             )}
+
+            <p className="text-[11px] text-slate-300 leading-relaxed text-left bg-slate-950/60 p-3 rounded-lg border border-slate-800 w-full">
+              {instructions}
+            </p>
           </div>
 
-          {/* Right: Upload Form */}
-          <form onSubmit={handleSubmit} className="flex flex-col justify-between space-y-4">
+          {/* Right Side: Screenshot Upload Form */}
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-                Upload Payment Screenshot <span className="text-blue-400">*</span>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                Upload Payment Screenshot *
               </label>
-              <div className="relative border-2 border-dashed border-slate-700 hover:border-blue-500/50 rounded-xl p-4 text-center cursor-pointer transition bg-slate-900/40">
+              <label className="flex flex-col items-center justify-center w-full h-36 border-2 border-dashed border-slate-700 rounded-xl hover:border-blue-500/60 bg-slate-900/50 cursor-pointer transition overflow-hidden">
+                {screenshotDataUrl ? (
+                  <img
+                    src={screenshotDataUrl}
+                    alt="Uploaded receipt preview"
+                    className="h-full w-full object-contain p-1"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center pt-5 pb-6 text-slate-400">
+                    <Upload className="w-7 h-7 mb-2 text-blue-400" />
+                    <p className="text-xs font-medium text-slate-300">Click to select screenshot</p>
+                    <p className="text-[10px] text-slate-500 mt-1">JPEG, PNG or WebP (Max 5MB)</p>
+                  </div>
+                )}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleFileChange}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  className="hidden"
                 />
-                {screenshotDataUrl ? (
-                  <div className="space-y-2">
-                    <img
-                      src={screenshotDataUrl}
-                      alt="Preview"
-                      className="max-h-28 mx-auto rounded-lg border border-slate-700 object-contain"
-                    />
-                    <div className="text-[11px] text-emerald-400 font-medium flex items-center justify-center gap-1">
-                      <FileCheck className="w-3.5 h-3.5" /> Screenshot Attached (Click to replace)
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-1 py-3">
-                    <Upload className="w-7 h-7 mx-auto text-blue-400" />
-                    <p className="text-xs font-medium text-slate-200">
-                      Click to choose or drag screenshot
-                    </p>
-                    <p className="text-[10px] text-slate-500">
-                      JPEG, PNG, WebP up to 5MB
-                    </p>
-                  </div>
-                )}
-              </div>
+              </label>
+              {screenshotDataUrl && (
+                <div className="mt-1.5 flex items-center gap-1 text-[11px] text-emerald-400">
+                  <FileCheck className="w-3.5 h-3.5" />
+                  <span>Screenshot attached and ready to submit</span>
+                </div>
+              )}
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                UPI / Bank Reference (UTR) Number
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                UTR / Transaction Reference No. *
               </label>
               <input
                 type="text"
+                required
                 value={transactionRef}
                 onChange={(e) => setTransactionRef(e.target.value)}
-                placeholder="e.g. 429381048291"
-                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-blue-500 font-mono"
+                placeholder="e.g. UPI419283746102 / UTR123456"
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-blue-500 font-mono"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Student Remarks / Notes
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                Payment Remarks (Optional)
               </label>
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Paid via PhonePe, student ID entered in note."
-                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
+                placeholder="Optional note (e.g., paid via GPay / PhonePe)..."
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
               />
             </div>
 
-            <div className="p-2.5 rounded-lg bg-blue-950/30 border border-blue-900/40 text-[11px] text-blue-300 flex items-start gap-2">
+            <div className="p-3 rounded-xl bg-blue-950/30 border border-blue-800/40 flex items-start gap-2 text-[11px] text-blue-300">
               <ShieldAlert className="w-4 h-4 text-blue-400 flex-shrink-0 mt-0.5" />
               <span>
-                Your uploaded evidence will be forwarded directly to your assigned faculty advisor for verification. Upon faculty confirmation, clearance will return to Pending for final approval.
+                Evidence is submitted for verification by the authorized department reviewer. Uploading does not automatically verify payment or approve clearance.
               </span>
             </div>
 
@@ -247,18 +353,16 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                disabled={isSubmitting}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition"
+                className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || !screenshotDataUrl}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-900/40 transition flex items-center gap-2 disabled:opacity-50"
+                disabled={isSubmitting || !screenshotDataUrl || qrDisabledOrMissing}
+                className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 rounded-xl shadow-lg disabled:opacity-50 transition"
               >
-                <Upload className="w-3.5 h-3.5" />
-                {isSubmitting ? 'Uploading Evidence...' : 'Submit Evidence'}
+                {isSubmitting ? 'Submitting...' : isResubmission ? 'Resubmit Payment Evidence' : 'Submit Payment Evidence'}
               </button>
             </div>
           </form>

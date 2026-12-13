@@ -15,10 +15,14 @@ import {
   StudentAcademicRecord,
   RejectionHistoryItem,
   UserProfile,
+  EligibleSubjectWithTeachers,
+  SubjectTeacherSelection,
+  formatRejectionCategoryLabel,
+  formatPaymentStatusLabel,
 } from '../types/database';
 import { StatusBadge } from '../components/StatusBadge';
 import { WorkflowTimeline } from '../components/WorkflowTimeline';
-import { PaymentUploadModal } from '../components/PaymentUploadModal';
+import { PaymentUploadModal, PaymentUploadTarget } from '../components/PaymentUploadModal';
 import {
   GraduationCap,
   Calendar,
@@ -57,6 +61,7 @@ export const StudentDashboard: React.FC = () => {
 
   // Payment upload modal state
   const [selectedPaymentItem, setSelectedPaymentItem] = useState<ClearanceItem | null>(null);
+  const [selectedPaymentTarget, setSelectedPaymentTarget] = useState<PaymentUploadTarget | null>(null);
 
   // Resubmission modal state
   const [showResubmitModal, setShowResubmitModal] = useState(false);
@@ -67,6 +72,8 @@ export const StudentDashboard: React.FC = () => {
   // Change Teacher modal state (allowed until first faculty review begins)
   const [showChangeTeacherModal, setShowChangeTeacherModal] = useState(false);
   const [departmentTeachers, setDepartmentTeachers] = useState<UserProfile[]>([]);
+  const [eligibleSubjectEntries, setEligibleSubjectEntries] = useState<EligibleSubjectWithTeachers[]>([]);
+  const [reassignSubjectTeacherMap, setReassignSubjectTeacherMap] = useState<Record<string, string>>({});
   const [selectedNewTeacherIds, setSelectedNewTeacherIds] = useState<string[]>([]);
   const [selectedNewTeacherId, setSelectedNewTeacherId] = useState<string>('');
   const [changeTeacherReason, setChangeTeacherReason] = useState<string>('');
@@ -94,9 +101,10 @@ export const StudentDashboard: React.FC = () => {
       setRequests(reqs);
       setThreshold(thresh);
 
-      // Load academic record for active year & semester
-      const activeYear = user.academic_year || '2026-2027';
-      const activeSem = user.semester || 5;
+      // Load academic record for active request's academic year & semester
+      const latestReq = reqs[0];
+      const activeYear = latestReq?.academic_year || user.academic_year || '2026-2027';
+      const activeSem = latestReq?.semester || user.semester || 5;
       const acad = await api.getAcademicRecordForStudent(user.id, activeYear, activeSem);
       setAcademicRecord(acad);
     } catch (err) {
@@ -148,20 +156,48 @@ export const StudentDashboard: React.FC = () => {
     try {
       setChangeTeacherError(null);
       setChangeTeacherSuccess(null);
-      const faculty = await api.getFacultyForDepartment(user.department_id || user.department);
+      const [faculty, subjectEntries] = await Promise.all([
+        api.getFacultyForDepartment(user.department_id || user.department, {
+          academic_year: activeRequest.academic_year,
+          semester: activeRequest.semester,
+        }),
+        api.getSubjectsWithEligibleTeachers(
+          user.department_id || user.department,
+          activeRequest.semester,
+          activeRequest.academic_year
+        ),
+      ]);
       setDepartmentTeachers(faculty);
+      setEligibleSubjectEntries(subjectEntries);
 
-      const currentlyAssignedIds = (activeRequest.assigned_faculty_ids && activeRequest.assigned_faculty_ids.length > 0)
-        ? activeRequest.assigned_faculty_ids
-        : (activeRequest.assigned_faculty_id ? [activeRequest.assigned_faculty_id] : []);
-
-      const eligibleOthers = faculty.filter((t) => !currentlyAssignedIds.includes(t.id));
-      if (eligibleOthers.length > 0) {
-        setSelectedNewTeacherIds([eligibleOthers[0].id]);
-        setSelectedNewTeacherId(eligibleOthers[0].id);
+      if (activeRequest.subject_selections && activeRequest.subject_selections.length > 0 && subjectEntries.length > 0) {
+        const initMap: Record<string, string> = {};
+        subjectEntries.forEach((entry) => {
+          const matched = activeRequest.subject_selections!.find(
+            (s) =>
+              (s.subject_id && s.subject_id === entry.subject.id) ||
+              s.subject_name.toLowerCase() === entry.subject.name.toLowerCase()
+          );
+          if (matched?.faculty_id) {
+            initMap[entry.subject.id] = matched.faculty_id;
+          }
+        });
+        setReassignSubjectTeacherMap(initMap);
+        setSelectedNewTeacherIds(Array.from(new Set(Object.values(initMap).filter(Boolean))));
       } else {
-        setSelectedNewTeacherIds([]);
-        setSelectedNewTeacherId('');
+        setReassignSubjectTeacherMap({});
+        const currentlyAssignedIds = (activeRequest.assigned_faculty_ids && activeRequest.assigned_faculty_ids.length > 0)
+          ? activeRequest.assigned_faculty_ids
+          : (activeRequest.assigned_faculty_id ? [activeRequest.assigned_faculty_id] : []);
+
+        const eligibleOthers = faculty.filter((t) => !currentlyAssignedIds.includes(t.id));
+        if (eligibleOthers.length > 0) {
+          setSelectedNewTeacherIds([eligibleOthers[0].id]);
+          setSelectedNewTeacherId(eligibleOthers[0].id);
+        } else {
+          setSelectedNewTeacherIds([]);
+          setSelectedNewTeacherId('');
+        }
       }
       setShowChangeTeacherModal(true);
     } catch (err: any) {
@@ -172,19 +208,52 @@ export const StudentDashboard: React.FC = () => {
 
   const handleConfirmChangeTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeRequest || !user || selectedNewTeacherIds.length === 0) return;
+    if (!activeRequest || !user) return;
+    const isPerSubjectMode =
+      Boolean(activeRequest.subject_selections && activeRequest.subject_selections.length > 0) &&
+      eligibleSubjectEntries.length > 0;
+
+    if (!isPerSubjectMode && selectedNewTeacherIds.length === 0) return;
+
     try {
       setIsChangingTeacher(true);
       setChangeTeacherError(null);
 
-      const result = await api.reassignTeacher({
-        requestId: activeRequest.id,
-        newFacultyIds: selectedNewTeacherIds,
-        newFacultyId: selectedNewTeacherIds[0],
-        userId: user.id,
-        role: 'student',
-        reason: changeTeacherReason.trim() || undefined,
-      });
+      let result;
+      if (isPerSubjectMode) {
+        const subjectAssignments: SubjectTeacherSelection[] = eligibleSubjectEntries.map((entry) => {
+          const fid = reassignSubjectTeacherMap[entry.subject.id] || '';
+          const t = entry.teachers.find((teacher) => teacher.id === fid);
+          return {
+            subject_id: entry.subject.id,
+            subject_code: entry.subject.code,
+            subject_name: entry.subject.name,
+            faculty_id: fid,
+            faculty_name: t?.full_name,
+          };
+        });
+        const uniqueFacIds = Array.from(
+          new Set(subjectAssignments.map((s) => s.faculty_id).filter(Boolean))
+        );
+        result = await api.reassignTeacher({
+          requestId: activeRequest.id,
+          newFacultyIds: uniqueFacIds,
+          newFacultyId: uniqueFacIds[0],
+          subjectAssignments,
+          userId: user.id,
+          role: 'student',
+          reason: changeTeacherReason.trim() || undefined,
+        });
+      } else {
+        result = await api.reassignTeacher({
+          requestId: activeRequest.id,
+          newFacultyIds: selectedNewTeacherIds,
+          newFacultyId: selectedNewTeacherIds[0],
+          userId: user.id,
+          role: 'student',
+          reason: changeTeacherReason.trim() || undefined,
+        });
+      }
 
       setShowChangeTeacherModal(false);
       setChangeTeacherReason('');
@@ -223,18 +292,20 @@ export const StudentDashboard: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 animate-in fade-in">
       {/* 1. Student Identity & Attendance Banner */}
-      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/80 shadow-2xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"></div>
+      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/70 shadow-2xl relative overflow-hidden">
+        <div className="absolute top-0 left-8 right-8 h-px bg-gradient-to-r from-transparent via-blue-400/50 to-transparent pointer-events-none" />
+        <div className="absolute -top-12 right-0 w-96 h-96 bg-blue-600/15 rounded-full blur-3xl pointer-events-none"></div>
+        <div className="absolute -bottom-16 left-12 w-72 h-72 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none"></div>
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
           <div className="flex items-start sm:items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white text-2xl font-black shadow-lg shadow-blue-500/30 border border-blue-400/30 flex-shrink-0">
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-600 via-blue-500 to-indigo-600 flex items-center justify-center text-white text-2xl font-black shadow-xl shadow-blue-500/30 border border-white/20 flex-shrink-0">
               {user.full_name.charAt(0)}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-black text-slate-100">{user.full_name}</h1>
-                <span className="px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono text-xs font-bold">
+                <h1 className="text-2xl font-black text-white tracking-tight">{user.full_name}</h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-xs font-bold">
                   {user.student_id}
                 </span>
               </div>
@@ -256,66 +327,6 @@ export const StudentDashboard: React.FC = () => {
                     : (activeRequest?.assigned_faculty_name || user.assigned_faculty_name || 'Not Assigned')}
                 </span>
               </p>
-            </div>
-          </div>
-
-          {/* Dynamic Attendance & Eligibility Box (Section 7.2 & 33.E) */}
-          <div className="flex items-center gap-4 p-4 rounded-2xl bg-slate-900/90 border border-slate-700/80">
-            <div className="text-right">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Term Attendance
-              </span>
-              <div className="flex items-baseline justify-end gap-1">
-                {hasAttendanceEntered ? (
-                  <>
-                    <span className="text-2xl font-black text-slate-100 font-mono">
-                      {academicRecord.attendance_percentage}%
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      / min {threshold}%
-                    </span>
-                  </>
-                ) : isAttendanceIncomplete ? (
-                  <span className="text-xs font-bold text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/30">
-                    Attendance Incomplete
-                  </span>
-                ) : (
-                  <span className="text-xs font-bold text-slate-300 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
-                    Awaiting Faculty Entry
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="h-10 w-[1px] bg-slate-700"></div>
-
-            <div>
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                Eligibility
-              </span>
-              {hasAttendanceEntered ? (
-                isEligibleForAcademic ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold shadow-sm shadow-emerald-500/20">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    ELIGIBLE
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-bold">
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-                    SHORTAGE (&lt;{threshold}%)
-                  </span>
-                )
-              ) : isAttendanceIncomplete ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold">
-                  <Clock className="w-3.5 h-3.5 text-amber-400" />
-                  PARTIAL
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800 text-slate-400 border border-slate-700 text-xs font-bold">
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
-                  PENDING
-                </span>
-              )}
             </div>
           </div>
         </div>
@@ -621,11 +632,160 @@ export const StudentDashboard: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {/* Attendance Shortage Department Payment Card */}
+            {activeRequest.attendance_shortage_payment_required && (() => {
+              const pStatus = (activeRequest.attendance_shortage_payment_status || 'PAYMENT_REQUIRED').toUpperCase();
+              const isActionable = ['PAYMENT_REQUIRED', 'REQUIRED', 'PENDING_PAYMENT', 'AWAITING_PAYMENT', 'REJECTED'].includes(pStatus);
+              const isRejected = pStatus === 'REJECTED';
+              const isVerified = pStatus === 'CONFIRMED' || pStatus === 'VERIFIED_BY_FACULTY';
+              const isSubmitted = pStatus === 'PENDING_REVIEW' || pStatus === 'SCREENSHOT_UPLOADED';
+              const deptName = activeRequest.attendance_shortage_department || activeRequest.department;
+              const targetId = activeRequest.attendance_shortage_target_id || `dept-shortage-${activeRequest.id}`;
+              const deptSubmissions = (activeRequest.payment_history || []).filter(
+                (p) => p.clearance_item_id === targetId || p.authority === 'department' || p.authority === 'academic'
+              );
+              const latestDeptSub = deptSubmissions[0];
+              const qrConfig = activeRequest.attendance_shortage_qr;
+              const qrEnabled = !qrConfig || qrConfig.is_active;
+
+              return (
+                <div className="mt-6 p-5 rounded-2xl bg-amber-950/20 border border-amber-500/40 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                        <CreditCard className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-100">
+                          Attendance Shortage — Department Fine Payment ({deptName})
+                        </h4>
+                        <p className="text-[11px] text-slate-400">
+                          Showing only {deptName}&apos;s configured UPI payment details for Request{' '}
+                          <span className="font-mono text-slate-300">{activeRequest.request_code || activeRequest.id}</span>
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge
+                      status={activeRequest.attendance_shortage_payment_status || 'PAYMENT_REQUIRED'}
+                      type="payment"
+                      size="md"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center p-4 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Responsible Department &amp; Amount
+                      </span>
+                      <p className="text-xs font-bold text-slate-200 mt-0.5">{deptName}</p>
+                      <span className="text-xl font-black font-mono text-emerald-400 block mt-1">
+                        ₹ {(activeRequest.attendance_shortage_amount || 0).toFixed(2)}
+                      </span>
+                      {qrConfig?.upi_id && (
+                        <p className="text-[11px] font-mono text-blue-300 mt-1">UPI: {qrConfig.upi_id}</p>
+                      )}
+                    </div>
+
+                    <div className="md:col-span-1 text-xs text-slate-300 leading-relaxed flex items-start gap-3">
+                      {qrConfig?.is_active && qrConfig?.qr_image_url ? (
+                        <div className="p-1.5 bg-white rounded-lg flex-shrink-0">
+                          <img
+                            src={qrConfig.qr_image_url}
+                            alt="Institutional Payment QR"
+                            className="w-16 h-16 object-contain"
+                          />
+                        </div>
+                      ) : (
+                        <div className="p-2 rounded-lg bg-slate-950 border border-slate-700 text-[10px] text-amber-300 flex-shrink-0 max-w-[90px] text-center">
+                          QR Not Configured
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Instructions</span>
+                        <p>{activeRequest.attendance_shortage_instructions || qrConfig?.instructions || 'Scan active institutional QR and upload screenshot + UTR.'}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-end justify-center gap-2">
+                      {isActionable && qrEnabled && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedPaymentTarget({
+                              clearanceItemId: targetId,
+                              requestId: activeRequest.id,
+                              requestCode: activeRequest.request_code,
+                              authorityLabel: 'Attendance Shortage Fine',
+                              departmentName: deptName,
+                              paymentAmount: activeRequest.attendance_shortage_amount || 0,
+                              paymentQr: qrConfig,
+                              paymentInstructions: activeRequest.attendance_shortage_instructions,
+                              paymentStatus: activeRequest.attendance_shortage_payment_status,
+                              rejectionReason: latestDeptSub?.rejection_reason || latestDeptSub?.reviewer_remarks,
+                            })
+                          }
+                          className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5"
+                        >
+                          <CreditCard className="w-4 h-4" />
+                          {isRejected ? 'Resubmit Payment Evidence' : 'Scan QR & Upload Payment Screenshot'}
+                        </button>
+                      )}
+
+                      {isActionable && !qrEnabled && (
+                        <span className="text-xs text-rose-300 font-semibold">
+                          Payment option currently disabled by Admin.
+                        </span>
+                      )}
+
+                      {isSubmitted && (
+                        <span className="text-xs text-blue-300 font-semibold">
+                          Submitted for verification ({latestDeptSub?.transaction_reference || 'UTR recorded'}). Awaiting department reviewer.
+                        </span>
+                      )}
+
+                      {isVerified && (
+                        <span className="text-xs text-emerald-300 font-semibold">
+                          Payment verified. Separate academic eligibility review remains required.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {isRejected && (latestDeptSub?.rejection_reason || latestDeptSub?.reviewer_remarks) && (
+                    <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-200">
+                      <strong>Payment Rejected:</strong> &quot;{latestDeptSub.rejection_reason || latestDeptSub.reviewer_remarks}&quot; — Please submit corrected screenshot and UTR above.
+                    </div>
+                  )}
+
+                  {deptSubmissions.length > 0 && (
+                    <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Payment Submission History (Request {activeRequest.request_code})
+                      </span>
+                      {deptSubmissions.map((sub) => (
+                        <div
+                          key={sub.id}
+                          className="flex flex-wrap items-center justify-between gap-2 text-[11px] p-2 rounded-lg bg-slate-950/60 border border-slate-800"
+                        >
+                          <span className="font-mono text-slate-300">
+                            ₹{sub.amount.toFixed(2)} • UTR: {sub.transaction_reference || 'N/A'}
+                          </span>
+                          <span className="text-slate-400">{new Date(sub.created_at).toLocaleString()}</span>
+                          <StatusBadge status={sub.verification_status} type="payment" size="sm" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* 3. Final Clearance & Hall Ticket Card (Sections 4 & 14) */}
           {activeRequest.status?.toUpperCase() === 'CLEARED' && (
-            <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-emerald-500/40 bg-emerald-950/20 shadow-2xl relative overflow-hidden animate-in fade-in">
+            <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-emerald-500/45 bg-gradient-to-br from-emerald-950/35 via-slate-900/75 to-teal-950/25 shadow-[0_20px_50px_-15px_rgba(16,185,129,0.25)] relative overflow-hidden animate-in fade-in">
+              <div className="absolute top-0 left-8 right-8 h-px bg-gradient-to-r from-transparent via-emerald-400/50 to-transparent pointer-events-none" />
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
                 <div className="space-y-2">
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
@@ -683,7 +843,10 @@ export const StudentDashboard: React.FC = () => {
             {/* Library Clearance Card */}
             {(() => {
               const item = activeRequest.clearance_items?.find((i) => i.authority === 'library');
-              const isPaymentReq = item?.payment_required && (item.payment_status?.toUpperCase() === 'PENDING_PAYMENT' || (item.payment_status as string) === 'required');
+              const payNorm = item?.payment_status?.toUpperCase();
+              const isPaymentReq =
+                item?.payment_required &&
+                (payNorm === 'PENDING_PAYMENT' || payNorm === 'PAYMENT_REQUIRED' || payNorm === 'AWAITING_PAYMENT' || (item.payment_status as string) === 'required' || payNorm === 'REJECTED');
               return (
                 <div className="glass-card rounded-2xl p-5 border border-slate-700/80 flex flex-col justify-between space-y-4">
                   <div>
@@ -699,6 +862,11 @@ export const StudentDashboard: React.FC = () => {
                     <p className="text-xs text-slate-400 leading-relaxed">
                       {item?.remarks || 'Overdue books and library desk fine clearance.'}
                     </p>
+                    {item?.payment_required && (
+                      <div className="mt-2">
+                        <StatusBadge status={item.payment_status} type="payment" size="sm" />
+                      </div>
+                    )}
                   </div>
 
                   {isPaymentReq && (
@@ -709,6 +877,11 @@ export const StudentDashboard: React.FC = () => {
                         </span>
                         <span className="font-mono text-sm">₹ {item.payment_amount?.toFixed(2)}</span>
                       </div>
+                      {payNorm === 'REJECTED' && (item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks) && (
+                        <p className="text-[11px] text-rose-300">
+                          Rejected: &quot;{item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks}&quot;
+                        </p>
+                      )}
                       <p className="text-[11px] text-slate-400 line-clamp-2">
                         {item.payment_instructions || 'Scan QR and pay to clear book dues.'}
                       </p>
@@ -718,22 +891,22 @@ export const StudentDashboard: React.FC = () => {
                         className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5"
                       >
                         <CreditCard className="w-3.5 h-3.5" />
-                        Pay & Upload Screenshot
+                        {payNorm === 'REJECTED' ? 'Resubmit Payment Evidence' : 'Pay & Upload Screenshot'}
                       </button>
                     </div>
                   )}
 
-                  {(item?.payment_status?.toUpperCase() === 'PENDING_REVIEW' || (item?.payment_status as string) === 'screenshot_uploaded') && (
+                  {(payNorm === 'PENDING_REVIEW' || (item?.payment_status as string) === 'screenshot_uploaded') && (
                     <div className="p-2.5 rounded-xl bg-blue-950/40 border border-blue-500/30 text-xs text-blue-300 flex items-center gap-2">
                       <Clock className="w-4 h-4 text-blue-400 flex-shrink-0" />
-                      <span>Payment evidence uploaded. Awaiting faculty confirmation.</span>
+                      <span>Payment submitted for verification. Awaiting Central Library confirmation.</span>
                     </div>
                   )}
 
-                  {(item?.payment_status?.toUpperCase() === 'CONFIRMED' || (item?.payment_status as string) === 'verified_by_faculty') && (
+                  {(payNorm === 'CONFIRMED' || (item?.payment_status as string) === 'verified_by_faculty') && (
                     <div className="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                      <span>Payment confirmed by faculty advisor. Awaiting library final sign-off.</span>
+                      <span>Payment verified. Awaiting Central Library clearance sign-off.</span>
                     </div>
                   )}
                 </div>
@@ -743,7 +916,10 @@ export const StudentDashboard: React.FC = () => {
             {/* Accounts Clearance Card */}
             {(() => {
               const item = activeRequest.clearance_items?.find((i) => i.authority === 'accounts');
-              const isPaymentReq = item?.payment_required && (item.payment_status?.toUpperCase() === 'PENDING_PAYMENT' || (item.payment_status as string) === 'required');
+              const payNorm = item?.payment_status?.toUpperCase();
+              const isPaymentReq =
+                item?.payment_required &&
+                (payNorm === 'PENDING_PAYMENT' || payNorm === 'PAYMENT_REQUIRED' || payNorm === 'AWAITING_PAYMENT' || (item.payment_status as string) === 'required' || payNorm === 'REJECTED');
               return (
                 <div className="glass-card rounded-2xl p-5 border border-slate-700/80 flex flex-col justify-between space-y-4">
                   <div>
@@ -752,13 +928,18 @@ export const StudentDashboard: React.FC = () => {
                         <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400">
                           <Wallet className="w-4 h-4" />
                         </div>
-                        <h4 className="text-sm font-bold text-slate-100">Accounts & Finance</h4>
+                        <h4 className="text-sm font-bold text-slate-100">Accounts &amp; Finance</h4>
                       </div>
                       <StatusBadge status={item?.status || 'pending'} type="stage" size="sm" />
                     </div>
                     <p className="text-xs text-slate-400 leading-relaxed">
                       {item?.remarks || 'Tuition fees, semester charges, and exam fee clearance.'}
                     </p>
+                    {item?.payment_required && (
+                      <div className="mt-2">
+                        <StatusBadge status={item.payment_status} type="payment" size="sm" />
+                      </div>
+                    )}
                   </div>
 
                   {isPaymentReq && (
@@ -769,6 +950,11 @@ export const StudentDashboard: React.FC = () => {
                         </span>
                         <span className="font-mono text-sm">₹ {item.payment_amount?.toFixed(2)}</span>
                       </div>
+                      {payNorm === 'REJECTED' && (item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks) && (
+                        <p className="text-[11px] text-rose-300">
+                          Rejected: &quot;{item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks}&quot;
+                        </p>
+                      )}
                       <p className="text-[11px] text-slate-400 line-clamp-2">
                         {item.payment_instructions || 'Scan QR and upload receipt.'}
                       </p>
@@ -778,22 +964,22 @@ export const StudentDashboard: React.FC = () => {
                         className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5"
                       >
                         <CreditCard className="w-3.5 h-3.5" />
-                        Pay & Upload Screenshot
+                        {payNorm === 'REJECTED' ? 'Resubmit Payment Evidence' : 'Pay & Upload Screenshot'}
                       </button>
                     </div>
                   )}
 
-                  {(item?.payment_status?.toUpperCase() === 'PENDING_REVIEW' || (item?.payment_status as string) === 'screenshot_uploaded') && (
+                  {(payNorm === 'PENDING_REVIEW' || (item?.payment_status as string) === 'screenshot_uploaded') && (
                     <div className="p-2.5 rounded-xl bg-blue-950/40 border border-blue-500/30 text-xs text-blue-300 flex items-center gap-2">
                       <Clock className="w-4 h-4 text-blue-400 flex-shrink-0" />
-                      <span>Payment evidence uploaded. Awaiting faculty confirmation.</span>
+                      <span>Payment submitted for verification. Awaiting Accounts department confirmation.</span>
                     </div>
                   )}
 
-                  {(item?.payment_status?.toUpperCase() === 'CONFIRMED' || (item?.payment_status as string) === 'verified_by_faculty') && (
+                  {(payNorm === 'CONFIRMED' || (item?.payment_status as string) === 'verified_by_faculty') && (
                     <div className="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                      <span>Payment confirmed by faculty advisor. Awaiting accounts final sign-off.</span>
+                      <span>Payment verified. Awaiting Accounts clearance sign-off.</span>
                     </div>
                   )}
                 </div>
@@ -803,7 +989,10 @@ export const StudentDashboard: React.FC = () => {
             {/* Laboratory Clearance Card */}
             {(() => {
               const item = activeRequest.clearance_items?.find((i) => i.authority === 'lab');
-              const isPaymentReq = item?.payment_required && (item.payment_status?.toUpperCase() === 'PENDING_PAYMENT' || (item.payment_status as string) === 'required');
+              const payNorm = item?.payment_status?.toUpperCase();
+              const isPaymentReq =
+                item?.payment_required &&
+                (payNorm === 'PENDING_PAYMENT' || payNorm === 'PAYMENT_REQUIRED' || payNorm === 'AWAITING_PAYMENT' || (item.payment_status as string) === 'required' || payNorm === 'REJECTED');
               return (
                 <div className="glass-card rounded-2xl p-5 border border-slate-700/80 flex flex-col justify-between space-y-4">
                   <div>
@@ -819,6 +1008,11 @@ export const StudentDashboard: React.FC = () => {
                     <p className="text-xs text-slate-400 leading-relaxed">
                       {item?.remarks || 'Hardware workstation, apparatus, and lab consumables clearance.'}
                     </p>
+                    {item?.payment_required && (
+                      <div className="mt-2">
+                        <StatusBadge status={item.payment_status} type="payment" size="sm" />
+                      </div>
+                    )}
                   </div>
 
                   {isPaymentReq && (
@@ -829,6 +1023,11 @@ export const StudentDashboard: React.FC = () => {
                         </span>
                         <span className="font-mono text-sm">₹ {item.payment_amount?.toFixed(2)}</span>
                       </div>
+                      {payNorm === 'REJECTED' && (item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks) && (
+                        <p className="text-[11px] text-rose-300">
+                          Rejected: &quot;{item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks}&quot;
+                        </p>
+                      )}
                       <p className="text-[11px] text-slate-400 line-clamp-2">
                         {item.payment_instructions || 'Scan Lab QR to settle equipment breakage fee.'}
                       </p>
@@ -838,22 +1037,22 @@ export const StudentDashboard: React.FC = () => {
                         className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5"
                       >
                         <CreditCard className="w-3.5 h-3.5" />
-                        Pay & Upload Screenshot
+                        {payNorm === 'REJECTED' ? 'Resubmit Payment Evidence' : 'Pay & Upload Screenshot'}
                       </button>
                     </div>
                   )}
 
-                  {(item?.payment_status?.toUpperCase() === 'PENDING_REVIEW' || (item?.payment_status as string) === 'screenshot_uploaded') && (
+                  {(payNorm === 'PENDING_REVIEW' || (item?.payment_status as string) === 'screenshot_uploaded') && (
                     <div className="p-2.5 rounded-xl bg-blue-950/40 border border-blue-500/30 text-xs text-blue-300 flex items-center gap-2">
                       <Clock className="w-4 h-4 text-blue-400 flex-shrink-0" />
-                      <span>Payment evidence uploaded. Awaiting faculty confirmation.</span>
+                      <span>Payment submitted for verification. Awaiting Lab staff confirmation.</span>
                     </div>
                   )}
 
-                  {(item?.payment_status?.toUpperCase() === 'CONFIRMED' || (item?.payment_status as string) === 'verified_by_faculty') && (
+                  {(payNorm === 'CONFIRMED' || (item?.payment_status as string) === 'verified_by_faculty') && (
                     <div className="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                      <span>Payment confirmed by faculty advisor. Awaiting lab final sign-off.</span>
+                      <span>Payment verified. Awaiting Lab final sign-off.</span>
                     </div>
                   )}
                 </div>
@@ -881,8 +1080,13 @@ export const StudentDashboard: React.FC = () => {
                           {rej.authority_or_stage}
                         </span>
                         <span className="text-xs font-semibold text-slate-200">
-                          Category: {rej.rejection_category.replace(/_/g, ' ').toUpperCase()}
+                          Reason: {formatRejectionCategoryLabel(rej.rejection_category)}
                         </span>
+                        {rej.department && (
+                          <span className="text-[11px] text-slate-400">
+                            • {rej.department}
+                          </span>
+                        )}
                       </div>
                       <span className="text-[11px] text-slate-400">
                         {new Date(rej.created_at).toLocaleString()}
@@ -917,7 +1121,7 @@ export const StudentDashboard: React.FC = () => {
           </p>
           <Link
             to="/student/new-request"
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg shadow-blue-900/30 transition"
+            className="btn-shine inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-sm shadow-lg shadow-blue-900/40 border border-white/10 transition"
           >
             Submit No-Due Request
           </Link>
@@ -925,11 +1129,15 @@ export const StudentDashboard: React.FC = () => {
       )}
 
       {/* Payment Upload Modal */}
-      {selectedPaymentItem && (
+      {(selectedPaymentItem || selectedPaymentTarget) && (
         <PaymentUploadModal
-          isOpen={Boolean(selectedPaymentItem)}
-          onClose={() => setSelectedPaymentItem(null)}
+          isOpen={Boolean(selectedPaymentItem || selectedPaymentTarget)}
+          onClose={() => {
+            setSelectedPaymentItem(null);
+            setSelectedPaymentTarget(null);
+          }}
           item={selectedPaymentItem}
+          target={selectedPaymentTarget}
           studentId={user.id}
           onSuccess={loadData}
           onSubmit={api.uploadPaymentScreenshot}
@@ -1047,68 +1255,112 @@ export const StudentDashboard: React.FC = () => {
             </div>
 
             <form onSubmit={handleConfirmChangeTeacher} className="space-y-4">
-              <div>
-                <div className="flex items-center justify-between mb-2">
+              {activeRequest.subject_selections &&
+              activeRequest.subject_selections.length > 0 &&
+              eligibleSubjectEntries.length > 0 ? (
+                <div className="space-y-2.5">
                   <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                    Select Replacement Faculty Advisor(s) <span className="text-blue-400">*</span>
+                    Assign Eligible Teacher Per Subject <span className="text-blue-400">*</span>
                   </label>
-                  <span className="text-[11px] font-mono text-blue-400 font-bold bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
-                    {selectedNewTeacherIds.length} Selected
-                  </span>
-                </div>
-                {departmentTeachers.filter((t) => {
-                  const assignedIds = activeRequest.assigned_faculty_ids && activeRequest.assigned_faculty_ids.length > 0
-                    ? activeRequest.assigned_faculty_ids
-                    : [activeRequest.assigned_faculty_id];
-                  return !assignedIds.includes(t.id);
-                }).length === 0 ? (
-                  <p className="text-xs text-amber-300 p-3 rounded-xl bg-amber-950/30 border border-amber-500/30">
-                    No alternative active faculty members are currently available in your department.
-                  </p>
-                ) : (
-                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                    {departmentTeachers
-                      .filter((t) => {
-                        const assignedIds = activeRequest.assigned_faculty_ids && activeRequest.assigned_faculty_ids.length > 0
-                          ? activeRequest.assigned_faculty_ids
-                          : [activeRequest.assigned_faculty_id];
-                        return !assignedIds.includes(t.id);
-                      })
-                      .map((teacher) => {
-                        const isSelected = selectedNewTeacherIds.includes(teacher.id);
-                        return (
-                          <div
-                            key={teacher.id}
-                            onClick={() => toggleNewTeacherSelection(teacher.id)}
-                            className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition select-none ${
-                              isSelected
-                                ? 'bg-blue-600/20 border-blue-500 text-white ring-1 ring-blue-500/40'
-                                : 'bg-slate-900/60 border-slate-700/80 text-slate-300 hover:border-slate-600'
-                            }`}
-                          >
-                            <div className="flex items-center gap-3">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => {}}
-                                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 bg-slate-950 border-slate-700 pointer-events-none"
-                              />
-                              <div>
-                                <p className="font-bold text-xs text-slate-100">{teacher.full_name}</p>
-                                <p className="text-[10px] text-blue-400">
-                                  {teacher.designation || 'Faculty Advisor'} • {teacher.email}
-                                </p>
-                              </div>
-                            </div>
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                              Active
-                            </span>
-                          </div>
-                        );
-                      })}
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {eligibleSubjectEntries.map((entry) => (
+                      <div
+                        key={entry.subject.id}
+                        className="p-3 rounded-xl bg-slate-900/70 border border-slate-700/80 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-slate-100">{entry.subject.name}</span>
+                          <span className="font-mono text-[10px] text-blue-400">{entry.subject.code}</span>
+                        </div>
+                        <select
+                          value={reassignSubjectTeacherMap[entry.subject.id] || ''}
+                          onChange={(e) => {
+                            const nextMap = {
+                              ...reassignSubjectTeacherMap,
+                              [entry.subject.id]: e.target.value,
+                            };
+                            setReassignSubjectTeacherMap(nextMap);
+                            setSelectedNewTeacherIds(
+                              Array.from(new Set(Object.values(nextMap).filter(Boolean)))
+                            );
+                          }}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
+                        >
+                          <option value="">-- Select Teacher --</option>
+                          {entry.teachers.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.full_name} ({t.email})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
                   </div>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                      Select Replacement Faculty Advisor(s) <span className="text-blue-400">*</span>
+                    </label>
+                    <span className="text-[11px] font-mono text-blue-400 font-bold bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
+                      {selectedNewTeacherIds.length} Selected
+                    </span>
+                  </div>
+                  {departmentTeachers.filter((t) => {
+                    const assignedIds = activeRequest.assigned_faculty_ids && activeRequest.assigned_faculty_ids.length > 0
+                      ? activeRequest.assigned_faculty_ids
+                      : [activeRequest.assigned_faculty_id];
+                    return !assignedIds.includes(t.id);
+                  }).length === 0 ? (
+                    <p className="text-xs text-amber-300 p-3 rounded-xl bg-amber-950/30 border border-amber-500/30">
+                      No alternative active faculty members are currently available in your department.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                      {departmentTeachers
+                        .filter((t) => {
+                          const assignedIds = activeRequest.assigned_faculty_ids && activeRequest.assigned_faculty_ids.length > 0
+                            ? activeRequest.assigned_faculty_ids
+                            : [activeRequest.assigned_faculty_id];
+                          return !assignedIds.includes(t.id);
+                        })
+                        .map((teacher) => {
+                          const isSelected = selectedNewTeacherIds.includes(teacher.id);
+                          return (
+                            <div
+                              key={teacher.id}
+                              onClick={() => toggleNewTeacherSelection(teacher.id)}
+                              className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition select-none ${
+                                isSelected
+                                  ? 'bg-blue-600/20 border-blue-500 text-white ring-1 ring-blue-500/40'
+                                  : 'bg-slate-900/60 border-slate-700/80 text-slate-300 hover:border-slate-600'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3">
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => {}}
+                                  className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 bg-slate-950 border-slate-700 pointer-events-none"
+                                />
+                                <div>
+                                  <p className="font-bold text-xs text-slate-100">{teacher.full_name}</p>
+                                  <p className="text-[10px] text-blue-400">
+                                    {teacher.designation || 'Faculty Advisor'} • {teacher.email}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                Active
+                              </span>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">

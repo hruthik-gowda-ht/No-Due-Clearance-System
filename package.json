@@ -12,7 +12,14 @@
     "verify:sec32": "npx tsx scripts/verify_sec32_navigation_isolation.mjs",
     "verify:sec33": "npx tsx scripts/verify_sec33_faculty_attendance.mjs",
     "verify:sec34": "npx tsx scripts/verify_sec34_multi_faculty_attendance.mjs",
-    "verify:sec35": "npx tsx scripts/verify_sec35_multi_subject_workflow_gating.mjs"
+    "verify:sec35": "npx tsx scripts/verify_sec35_multi_subject_workflow_gating.mjs",
+    "verify:password-policy": "npx tsx scripts/verify_password_policy.mjs",
+    "verify:independent-approvals": "npx tsx scripts/verify_independent_teacher_approvals.mjs",
+    "verify:subject-teacher-selection": "npx tsx scripts/verify_subject_teacher_selection.mjs",
+    "verify:multi-subject-teachers": "npx tsx scripts/verify_teacher_multi_subject_assignments.mjs",
+    "verify:rejection-payment": "npx tsx scripts/verify_rejection_payment_workflow.mjs",
+    "verify:hod-qr-audit": "npx tsx scripts/verify_hod_qr_and_audit_logs.mjs",
+    "verify:subject-attendance-control": "npx tsx scripts/verify_subject_attendance_control.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

@@ -66,11 +66,12 @@ export const PublicVerify: React.FC = () => {
   return (
     <div className="max-w-4xl mx-auto py-12 px-4 sm:px-6 lg:px-8 space-y-8 animate-in fade-in">
       {/* Header Banner — Text Branding (Section 2 & 10) */}
-      <div className="text-center space-y-2">
-        <span className="text-xs font-bold uppercase tracking-widest text-blue-400">
-          Cauvery Institute of Technology • Affiliated to VTU
-        </span>
-        <h1 className="text-2xl sm:text-3xl font-black text-slate-100 tracking-tight">
+      <div className="text-center space-y-2.5">
+        <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-bold uppercase tracking-widest text-emerald-300">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Cauvery Institute of Technology • Affiliated to VTU</span>
+        </div>
+        <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
           Public Clearance Verification Portal
         </h1>
         <p className="text-xs sm:text-sm text-slate-400 max-w-xl mx-auto">
@@ -79,7 +80,8 @@ export const PublicVerify: React.FC = () => {
       </div>
 
       {/* Verification Query Box */}
-      <div className="glass-panel rounded-3xl p-6 border border-slate-700/80 shadow-2xl">
+      <div className="glass-panel rounded-3xl p-6 border border-slate-700/70 shadow-2xl relative overflow-hidden">
+        <div className="absolute top-0 left-8 right-8 h-px bg-gradient-to-r from-transparent via-emerald-400/50 to-transparent pointer-events-none" />
         <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row items-center gap-3">
           <div className="relative flex-1 w-full">
             <Search className="w-5 h-5 text-slate-500 absolute left-4 top-3.5" />
@@ -88,13 +90,13 @@ export const PublicVerify: React.FC = () => {
               value={searchId}
               onChange={(e) => setSearchId(e.target.value.toUpperCase())}
               placeholder="Enter Verification ID (e.g. CIT-VTU-2026-A8F932BC)..."
-              className="w-full pl-12 pr-4 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-slate-100 text-sm font-mono tracking-wider focus:outline-none focus:border-emerald-500"
+              className="w-full pl-12 pr-4 py-3 rounded-2xl bg-slate-950/75 border border-slate-700/80 text-slate-100 text-sm font-mono tracking-wider focus:outline-none focus:border-emerald-500"
             />
           </div>
           <button
             type="submit"
             disabled={isLoading || !searchId.trim()}
-            className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm shadow-lg shadow-emerald-900/30 transition flex items-center justify-center gap-2 disabled:opacity-50"
+            className="btn-shine w-full sm:w-auto px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs sm:text-sm shadow-lg shadow-emerald-900/40 border border-white/10 transition flex items-center justify-center gap-2 disabled:opacity-50"
           >
             <ShieldCheck className="w-4 h-4" />
             <span>{isLoading ? 'Verifying...' : 'Verify Record'}</span>

@@ -74,7 +74,7 @@ async function runTests() {
       email: 'chaitra.cse@cauvery.edu.in',
       role: 'faculty',
       departmentId: 'dept-cse',
-      password: 'password123',
+      password: 'Password@2026',
     },
     admin.id
   );
@@ -96,7 +96,7 @@ async function runTests() {
     academicYear: '2026-2027',
     semester: 5,
     email: 'rahul.1cr24me001@cauvery.edu.in',
-    password: 'password123',
+    password: 'Password@2026',
   });
   check('Student registered in ME department', meStudent.student_id === '1CR24ME001');
 
@@ -131,7 +131,7 @@ async function runTests() {
       email: 'harish.me@cauvery.edu.in',
       role: 'faculty',
       departmentId: 'dept-me',
-      password: 'password123',
+      password: 'Password@2026',
     },
     admin.id
   );
@@ -192,7 +192,7 @@ async function runTests() {
       email: 'nanjunda.me@cauvery.edu.in',
       role: 'faculty',
       departmentId: 'dept-me',
-      password: 'password123',
+      password: 'Password@2026',
     },
     admin.id
   );
@@ -212,7 +212,7 @@ async function runTests() {
     academicYear: '2026-2027',
     semester: 5,
     email: 'anupama.1cr24cs002@cauvery.edu.in',
-    password: 'password123',
+    password: 'Password@2026',
   });
 
   const apiReq = await api.createNoDueRequest(

@@ -139,34 +139,45 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
     }
   }
 
-  // Payment Statuses (Section 9)
+  // Payment Statuses (Section 9 & Attendance Fine Payment Workflow)
   switch (norm) {
-    case 'PENDING_PAYMENT':
+    case 'PAYMENT_REQUIRED':
+    case 'REQUIRED':
       return (
         <span className={`inline-flex items-center rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 ${sizeClasses}`}>
           <CreditCard className="w-3.5 h-3.5 text-amber-400" />
-          Pending Payment
+          Payment Required
+        </span>
+      );
+    case 'PENDING_PAYMENT':
+    case 'AWAITING_PAYMENT':
+      return (
+        <span className={`inline-flex items-center rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 ${sizeClasses}`}>
+          <CreditCard className="w-3.5 h-3.5 text-amber-400" />
+          Awaiting Payment
         </span>
       );
     case 'PENDING_REVIEW':
+    case 'SCREENSHOT_UPLOADED':
       return (
         <span className={`inline-flex items-center rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 ${sizeClasses}`}>
           <Clock className="w-3.5 h-3.5 text-blue-400" />
-          Pending Review
+          Submitted for Verification
         </span>
       );
     case 'CONFIRMED':
+    case 'VERIFIED_BY_FACULTY':
       return (
         <span className={`inline-flex items-center rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 ${sizeClasses}`}>
           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-          Payment Confirmed
+          Payment Verified
         </span>
       );
     case 'REJECTED':
       return (
         <span className={`inline-flex items-center rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 ${sizeClasses}`}>
           <XCircle className="w-3.5 h-3.5 text-rose-400" />
-          Payment Evidence Rejected
+          Payment Rejected
         </span>
       );
     case 'NOT_REQUIRED':

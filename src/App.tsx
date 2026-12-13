@@ -28,7 +28,13 @@ const HomeRedirect: React.FC = () => {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+        <div className="relative flex items-center justify-center">
+          <div className="w-11 h-11 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
+          <div
+            className="absolute w-7 h-7 rounded-full border-2 border-indigo-500/20 border-b-indigo-400 animate-spin"
+            style={{ animationDirection: 'reverse', animationDuration: '0.85s' }}
+          />
+        </div>
       </div>
     );
   }
@@ -78,7 +84,13 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, allowUnve
   if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+        <div className="relative flex items-center justify-center">
+          <div className="w-11 h-11 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
+          <div
+            className="absolute w-7 h-7 rounded-full border-2 border-indigo-500/20 border-b-indigo-400 animate-spin"
+            style={{ animationDirection: 'reverse', animationDuration: '0.85s' }}
+          />
+        </div>
       </div>
     );
   }
@@ -110,114 +122,126 @@ export const App: React.FC = () => {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <div className="min-h-screen flex flex-col bg-[#090d16] text-slate-100 font-sans selection:bg-blue-600 selection:text-white">
-          <Navbar />
-          <PasswordChangeModal />
-          <main className="flex-1 pb-16">
-            <Routes>
-              {/* Home redirect based on authentication state and user role */}
-              <Route path="/" element={<HomeRedirect />} />
+        <div className="min-h-screen flex flex-col bg-[#050814] text-slate-100 font-sans selection:bg-blue-600 selection:text-white relative">
+          {/* Global Atmospheric Background (Login + All Post-Login Views) */}
+          <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(30,58,138,0.18),transparent_60%)]" />
+            <div className="ambient-grid absolute inset-0" />
+            <div className="ambient-orb ambient-orb-1" />
+            <div className="ambient-orb ambient-orb-2" />
+            <div className="ambient-orb ambient-orb-3" />
+            <div className="ambient-orb ambient-orb-4" />
+          </div>
 
-              {/* Public Authentication Pages */}
-              <Route path="/login" element={<Login defaultMode="signin" />} />
-              <Route path="/register" element={<Login defaultMode="signup" />} />
+          <div className="relative z-10 flex flex-col min-h-screen">
+            <Navbar />
+            <PasswordChangeModal />
+            <main className="flex-1 pb-16">
+              <Routes>
+                {/* Home redirect based on authentication state and user role */}
+                <Route path="/" element={<HomeRedirect />} />
 
-              {/* Protected Student Routes */}
-              <Route
-                path="/student"
-                element={
-                  <ProtectedRoute allowedRoles={['student']}>
-                    <StudentDashboard />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/student/new-request"
-                element={
-                  <ProtectedRoute allowedRoles={['student']}>
-                    <NewRequest />
-                  </ProtectedRoute>
-                }
-              />
+                {/* Public Authentication Pages */}
+                <Route path="/login" element={<Login defaultMode="signin" />} />
+                <Route path="/register" element={<Login defaultMode="signup" />} />
 
-              {/* Protected Faculty Advisor Route */}
-              <Route
-                path="/faculty"
-                element={
-                  <ProtectedRoute allowedRoles={['faculty']}>
-                    <FacultyDashboard />
-                  </ProtectedRoute>
-                }
-              />
+                {/* Protected Student Routes */}
+                <Route
+                  path="/student"
+                  element={
+                    <ProtectedRoute allowedRoles={['student']}>
+                      <StudentDashboard />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/student/new-request"
+                  element={
+                    <ProtectedRoute allowedRoles={['student']}>
+                      <NewRequest />
+                    </ProtectedRoute>
+                  }
+                />
 
-              {/* Protected Clearance Authorities Routes */}
-              <Route
-                path="/clearance/library"
-                element={
-                  <ProtectedRoute allowedRoles={['library_staff']}>
-                    <ClearanceDashboard authority="library" />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/clearance/accounts"
-                element={
-                  <ProtectedRoute allowedRoles={['accounts_staff']}>
-                    <ClearanceDashboard authority="accounts" />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/clearance/lab"
-                element={
-                  <ProtectedRoute allowedRoles={['lab_staff']}>
-                    <ClearanceDashboard authority="lab" />
-                  </ProtectedRoute>
-                }
-              />
+                {/* Protected Faculty Advisor Route */}
+                <Route
+                  path="/faculty"
+                  element={
+                    <ProtectedRoute allowedRoles={['faculty']}>
+                      <FacultyDashboard />
+                    </ProtectedRoute>
+                  }
+                />
 
-              {/* Protected HOD Final Review Route */}
-              <Route
-                path="/hod"
-                element={
-                  <ProtectedRoute allowedRoles={['hod']}>
-                    <HodDashboard />
-                  </ProtectedRoute>
-                }
-              />
+                {/* Protected Clearance Authorities Routes */}
+                <Route
+                  path="/clearance/library"
+                  element={
+                    <ProtectedRoute allowedRoles={['library_staff']}>
+                      <ClearanceDashboard authority="library" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/clearance/accounts"
+                  element={
+                    <ProtectedRoute allowedRoles={['accounts_staff']}>
+                      <ClearanceDashboard authority="accounts" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/clearance/lab"
+                  element={
+                    <ProtectedRoute allowedRoles={['lab_staff']}>
+                      <ClearanceDashboard authority="lab" />
+                    </ProtectedRoute>
+                  }
+                />
 
-              {/* Protected Admin Console Route */}
-              <Route
-                path="/admin"
-                element={
-                  <ProtectedRoute allowedRoles={['admin']}>
-                    <AdminDashboard />
-                  </ProtectedRoute>
-                }
-              />
+                {/* Protected HOD Final Review Route */}
+                <Route
+                  path="/hod"
+                  element={
+                    <ProtectedRoute allowedRoles={['hod']}>
+                      <HodDashboard />
+                    </ProtectedRoute>
+                  }
+                />
 
-              {/* Protected Staff Onboarding & Verification Route (Section 28.F) */}
-              <Route
-                path="/staff/onboarding"
-                element={
-                  <ProtectedRoute
-                    allowedRoles={['faculty', 'library_staff', 'accounts_staff', 'lab_staff', 'hod', 'admin']}
-                    allowUnverifiedStaff={true}
-                  >
-                    <StaffOnboarding />
-                  </ProtectedRoute>
-                }
-              />
+                {/* Protected Admin Console Route */}
+                <Route
+                  path="/admin"
+                  element={
+                    <ProtectedRoute allowedRoles={['admin']}>
+                      <AdminDashboard />
+                    </ProtectedRoute>
+                  }
+                />
 
-              {/* Public Verification Route — Accessible to everyone without login (Section 23.C) */}
-              <Route path="/verify" element={<PublicVerify />} />
-              <Route path="/verify/:id" element={<PublicVerify />} />
+                {/* Protected Staff Onboarding & Verification Route (Section 28.F) */}
+                <Route
+                  path="/staff/onboarding"
+                  element={
+                    <ProtectedRoute
+                      allowedRoles={['faculty', 'library_staff', 'accounts_staff', 'lab_staff', 'hod', 'admin']}
+                      allowUnverifiedStaff={true}
+                    >
+                      <StaffOnboarding />
+                    </ProtectedRoute>
+                  }
+                />
 
-              {/* Fallback Catch-all */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </main>
-          <Footer />
+                {/* Public Verification Route — Accessible to everyone without login (Section 23.C) */}
+                <Route path="/verify" element={<PublicVerify />} />
+                <Route path="/verify/:id" element={<PublicVerify />} />
+
+                {/* Fallback Catch-all */}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </main>
+            <Footer />
+          </div>
         </div>
       </AuthProvider>
     </BrowserRouter>

@@ -47,7 +47,7 @@ async function runTests() {
     department: cseDept.name,
     semester: 5,
     academicYear: '2026-2027',
-    password: 'password123',
+    password: 'Password@2026',
   };
 
   const student = Engine.registerStudent(studentData);
@@ -64,7 +64,7 @@ async function runTests() {
   check('Duplicate Registration Number strictly blocked', dupBlocked);
 
   // Authenticate student with Registration Number (USN) & password
-  const loggedInStudent = Engine.authenticateStudent('1CR22CS105', 'password123');
+  const loggedInStudent = Engine.authenticateStudent('1CR22CS105', 'Password@2026');
   check('Student logs in using Registration Number and password', loggedInStudent.id === student.id);
 
   // ----------------------------------------------------------------------------
@@ -100,7 +100,7 @@ async function runTests() {
       role: 'faculty',
       departmentId: cseDept.id,
       designation: 'Associate Professor',
-      password: 'password123',
+      password: 'Password@2026',
     },
     admin.id
   );
@@ -113,7 +113,7 @@ async function runTests() {
       role: 'faculty',
       departmentId: cseDept.id,
       designation: 'Assistant Professor',
-      password: 'password123',
+      password: 'Password@2026',
     },
     admin.id
   );

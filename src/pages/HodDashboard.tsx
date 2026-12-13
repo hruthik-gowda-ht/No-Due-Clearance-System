@@ -7,9 +7,10 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../services/api';
-import { NoDueRequest, RejectionCategoryType } from '../types/database';
+import { NoDueRequest, PaymentQrConfig, PaymentSubmission, RejectionCategoryType } from '../types/database';
 import { StatusBadge } from '../components/StatusBadge';
 import { RejectionModal } from '../components/RejectionModal';
+import { PaymentEvidenceModal } from '../components/PaymentEvidenceModal';
 import confetti from 'canvas-confetti';
 import {
   Building2,
@@ -28,17 +29,35 @@ import {
   BookOpen,
   Wallet,
   FlaskConical,
+  CreditCard,
+  QrCode,
+  Upload,
+  CheckCircle,
 } from 'lucide-react';
 
 export const HodDashboard: React.FC = () => {
   const { user } = useAuth();
 
   const [requests, setRequests] = useState<NoDueRequest[]>([]);
+  const [pendingPayments, setPendingPayments] = useState<PaymentSubmission[]>([]);
+  const [reviewedPayments, setReviewedPayments] = useState<PaymentSubmission[]>([]);
+  const [departmentQr, setDepartmentQr] = useState<PaymentQrConfig | null>(null);
+  const [commonQr, setCommonQr] = useState<PaymentQrConfig | null>(null);
+  const [commonQrTitle, setCommonQrTitle] = useState('Institutional Common UPI Payment QR');
+  const [commonQrUpi, setCommonQrUpi] = useState('');
+  const [commonQrAccount, setCommonQrAccount] = useState('');
+  const [commonQrImage, setCommonQrImage] = useState('');
+  const [commonQrInstructions, setCommonQrInstructions] = useState('');
+  const [commonQrActive, setCommonQrActive] = useState(true);
+  const [isSavingCommonQr, setIsSavingCommonQr] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<'clearances' | 'payments' | 'common_qr'>('clearances');
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'hod_review' | 'cleared' | 'in_review'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [rejectingRequest, setRejectingRequest] = useState<NoDueRequest | null>(null);
+  const [reviewingPayment, setReviewingPayment] = useState<PaymentSubmission | null>(null);
   const [notificationMsg, setNotificationMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -50,8 +69,25 @@ export const HodDashboard: React.FC = () => {
   const loadData = async () => {
     try {
       setIsLoading(true);
-      const data = await api.getHodDashboardData(user?.id);
+      const [data, payQueue, deptQr, instCommonQr] = await Promise.all([
+        api.getHodDashboardData(user?.id),
+        user?.id ? api.getDepartmentPaymentQueue(user.id) : Promise.resolve({ pendingPayments: [], reviewedPayments: [], allPayments: [] }),
+        api.getActiveQrForDepartment(user?.department_id || user?.department),
+        api.getCommonPaymentQr(),
+      ]);
       setRequests(data);
+      setPendingPayments(payQueue.pendingPayments);
+      setReviewedPayments(payQueue.reviewedPayments);
+      setDepartmentQr(deptQr);
+      setCommonQr(instCommonQr);
+      if (instCommonQr) {
+        setCommonQrTitle(instCommonQr.title || 'Institutional Common UPI Payment QR');
+        setCommonQrUpi(instCommonQr.upi_id || '');
+        setCommonQrAccount(instCommonQr.account_details || '');
+        setCommonQrImage(instCommonQr.qr_image_url || '');
+        setCommonQrInstructions(instCommonQr.instructions || '');
+        setCommonQrActive(instCommonQr.is_active ?? true);
+      }
     } catch (err) {
       console.error('Failed to load HOD requests:', err);
     } finally {
@@ -84,6 +120,56 @@ export const HodDashboard: React.FC = () => {
       await loadData();
     } catch (err: any) {
       setNotificationMsg({ type: 'error', text: err.message || 'HOD approval blocked.' });
+    }
+  };
+
+  const handleCommonQrFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const validTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+    if (!validTypes.includes(file.type)) {
+      setNotificationMsg({ type: 'error', text: 'Please upload a valid QR image (PNG, JPEG, WebP, or SVG).' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setNotificationMsg({ type: 'error', text: 'QR image size must be 5MB or smaller.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCommonQrImage(reader.result as string);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveCommonQr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    try {
+      setIsSavingCommonQr(true);
+      setNotificationMsg(null);
+      await api.saveCommonPaymentQr(
+        {
+          title: commonQrTitle,
+          upi_id: commonQrUpi,
+          account_details: commonQrAccount,
+          qr_image_url: commonQrImage,
+          instructions: commonQrInstructions,
+          is_active: commonQrActive,
+        },
+        user.id
+      );
+      setNotificationMsg({
+        type: 'success',
+        text: commonQr
+          ? 'Institutional Common Payment QR updated successfully and shared across all departments.'
+          : 'Institutional Common Payment QR uploaded and published across all departments.',
+      });
+      await loadData();
+    } catch (err: any) {
+      setNotificationMsg({ type: 'error', text: err.message || 'Failed to save Common Payment QR.' });
+    } finally {
+      setIsSavingCommonQr(false);
     }
   };
 
@@ -133,16 +219,18 @@ export const HodDashboard: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 animate-in fade-in">
       {/* Header Banner */}
-      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/80 shadow-2xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/70 shadow-2xl relative overflow-hidden">
+        <div className="absolute top-0 left-8 right-8 h-px bg-gradient-to-r from-transparent via-purple-400/50 to-transparent pointer-events-none" />
+        <div className="absolute -top-16 right-0 w-96 h-96 bg-purple-600/15 rounded-full blur-3xl pointer-events-none" />
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-purple-600 to-indigo-600 flex items-center justify-center text-white text-2xl font-black shadow-lg shadow-purple-500/20 border border-purple-400/30 flex-shrink-0">
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-600 via-indigo-600 to-blue-600 flex items-center justify-center text-white text-2xl font-black shadow-xl shadow-purple-500/25 border border-white/20 flex-shrink-0">
               <Building2 className="w-8 h-8" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-black text-slate-100">{user.full_name}</h1>
-                <span className="px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-bold">
+                <h1 className="text-2xl font-black text-white tracking-tight">{user.full_name}</h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30 text-xs font-bold">
                   Head of Department
                 </span>
               </div>
@@ -152,7 +240,7 @@ export const HodDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-purple-950/20 border border-purple-900/40 text-xs text-purple-300 max-w-sm">
+          <div className="p-4 rounded-2xl bg-purple-950/25 border border-purple-500/30 text-xs text-purple-200 max-w-sm shadow-inner backdrop-blur-md">
             <p className="font-bold flex items-center gap-1.5 mb-0.5">
               <ShieldCheck className="w-4 h-4 text-purple-400" />
               Strict Precondition Enforcement
@@ -206,6 +294,326 @@ export const HodDashboard: React.FC = () => {
         </div>
       )}
 
+      {/* Tabs: Final Clearance vs Department Payment Review */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('clearances')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+            activeTab === 'clearances'
+              ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/30'
+              : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+          }`}
+        >
+          <Award className="w-4 h-4" />
+          Final Clearance Review Queue
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('payments')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+            activeTab === 'payments'
+              ? 'bg-amber-600 text-white shadow-lg shadow-amber-900/30'
+              : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+          }`}
+        >
+          <CreditCard className="w-4 h-4" />
+          Department Payment Verification
+          {pendingPayments.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px]">
+              {pendingPayments.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('common_qr')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+            activeTab === 'common_qr'
+              ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/30'
+              : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+          }`}
+        >
+          <QrCode className="w-4 h-4" />
+          Common Payment QR Management
+        </button>
+      </div>
+
+      {activeTab === 'common_qr' && (
+        <div className="space-y-6">
+          <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-900/40 text-xs text-emerald-200 flex items-start gap-3">
+            <QrCode className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Institutional Common UPI Payment QR Code (HOD Managed)</p>
+              <p className="mt-0.5 leading-relaxed text-slate-300">
+                Upload one common institutional UPI QR code shared across all departments. Applicable payment amounts and responsible department details are displayed separately on student requests. Only authorized HOD accounts can upload or replace this QR code; staff and Admin have read-only visibility.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+            {/* Left: Current Preview */}
+            <div className="lg:col-span-2 glass-panel rounded-3xl p-6 border border-slate-700/80 flex flex-col items-center text-center space-y-4">
+              <div className="w-full flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Live QR Preview
+                </span>
+                {commonQr ? (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      commonQr.is_active
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    }`}
+                  >
+                    {commonQr.is_active ? 'ACTIVE INSTITUTIONAL QR' : 'DISABLED'}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
+                    NOT CONFIGURED
+                  </span>
+                )}
+              </div>
+
+              {commonQrImage ? (
+                <div className="p-4 bg-white rounded-2xl shadow-xl">
+                  <img
+                    src={commonQrImage}
+                    alt="Institutional Common UPI QR Code"
+                    className="w-52 h-52 object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-full p-8 rounded-2xl bg-slate-900/90 border border-dashed border-slate-700 text-center space-y-2">
+                  <QrCode className="w-10 h-10 mx-auto text-slate-500" />
+                  <p className="text-sm font-bold text-slate-200">
+                    Common Payment QR Not Yet Configured
+                  </p>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Upload the institutional UPI QR code image on the right to make it active across all departments and student payment prompts.
+                  </p>
+                </div>
+              )}
+
+              {commonQr && (
+                <div className="w-full text-left p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1 text-[11px] text-slate-400">
+                  <p>
+                    Saved UPI ID: <span className="font-mono text-blue-300 font-semibold">{commonQr.upi_id}</span>
+                  </p>
+                  <p>
+                    Last Updated By: <span className="text-slate-200 font-semibold">{commonQr.updated_by_name || user.full_name}</span>
+                  </p>
+                  <p>
+                    Updated At: <span className="font-mono text-slate-300">{new Date(commonQr.updated_at).toLocaleString()}</span>
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Right: Upload / Replace Form */}
+            <div className="lg:col-span-3 glass-panel rounded-3xl p-6 border border-slate-700/80">
+              <h3 className="text-base font-bold text-slate-100 mb-4 flex items-center gap-2">
+                <Upload className="w-4 h-4 text-emerald-400" />
+                {commonQr ? 'Replace or Update Common Institutional QR Code' : 'Upload Common Institutional QR Code'}
+              </h3>
+
+              <form onSubmit={handleSaveCommonQr} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    QR Code Display Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={commonQrTitle}
+                    onChange={(e) => setCommonQrTitle(e.target.value)}
+                    placeholder="Institutional Common UPI Payment QR"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Upload QR Code Image (PNG / JPEG / WebP / SVG) *
+                  </label>
+                  <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-700 space-y-2">
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-bold cursor-pointer transition">
+                      <Upload className="w-4 h-4" />
+                      <span>{commonQrImage ? 'Replace QR Image File' : 'Choose QR Image File'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        onChange={handleCommonQrFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={commonQrImage}
+                      onChange={(e) => setCommonQrImage(e.target.value)}
+                      placeholder="Uploaded QR image data URL or image path..."
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 text-[11px] font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Institutional UPI ID / VPA *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={commonQrUpi}
+                      onChange={(e) => setCommonQrUpi(e.target.value)}
+                      placeholder="e.g. cit.institutional@upi"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Account / Bank Reference (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={commonQrAccount}
+                      onChange={(e) => setCommonQrAccount(e.target.value)}
+                      placeholder="Optional institutional A/C & IFSC note"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Common Payment Instructions *
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    value={commonQrInstructions}
+                    onChange={(e) => setCommonQrInstructions(e.target.value)}
+                    placeholder="Enter instructions shown to students across all departments (e.g., scan QR using any UPI app, enter USN & department in remarks, upload payment screenshot with UTR number)."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={commonQrActive}
+                      onChange={(e) => setCommonQrActive(e.target.checked)}
+                      className="rounded bg-slate-900 border-slate-700 text-emerald-500"
+                    />
+                    <span>Active across all departments</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={isSavingCommonQr || !commonQrImage.trim()}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-lg disabled:opacity-50 transition flex items-center gap-1.5"
+                  >
+                    <CheckCircle className="w-4 h-4" />
+                    {isSavingCommonQr ? 'Saving...' : commonQr ? 'Save & Update Common QR' : 'Save Common Payment QR'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'payments' && (
+        <div className="space-y-6">
+          <div className="p-4 rounded-2xl bg-amber-950/20 border border-amber-900/40 text-xs text-amber-200 flex items-start gap-3">
+            <CreditCard className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Department Payment Evidence Review ({user.department})</p>
+              <p className="mt-0.5 leading-relaxed text-slate-300">
+                Inspect student payment screenshots and UTR references for your department. Confirming payment verifies only the payment submission — it does not automatically approve clearance or bypass attendance eligibility rules.
+              </p>
+            </div>
+          </div>
+
+          <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-900/80 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
+                  <tr>
+                    <th className="p-4">Student &amp; USN</th>
+                    <th className="p-4">Request ID &amp; Dept</th>
+                    <th className="p-4">Amount</th>
+                    <th className="p-4">UTR / Ref</th>
+                    <th className="p-4">Status</th>
+                    <th className="p-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {pendingPayments.length === 0 && reviewedPayments.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-500">
+                        No department payment submissions recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    [...pendingPayments, ...reviewedPayments].map((sub) => (
+                      <tr key={sub.id} className="hover:bg-slate-800/30 transition">
+                        <td className="p-4">
+                          <p className="font-bold text-slate-200">{sub.student_name}</p>
+                          <p className="font-mono text-slate-400 text-[11px]">{sub.student_usn || 'N/A'}</p>
+                        </td>
+                        <td className="p-4">
+                          <p className="font-mono font-bold text-blue-300">{sub.request_code || sub.request_id}</p>
+                          <p className="text-slate-400 text-[11px]">{sub.department || user.department}</p>
+                        </td>
+                        <td className="p-4 font-mono font-bold text-emerald-400 text-sm">
+                          ₹ {sub.amount.toFixed(2)}
+                        </td>
+                        <td className="p-4 font-mono text-slate-300">
+                          {sub.transaction_reference || 'N/A'}
+                        </td>
+                        <td className="p-4">
+                          <StatusBadge status={sub.verification_status} type="payment" size="sm" />
+                          {sub.rejection_reason && (
+                            <p className="text-[10px] text-rose-300 mt-1 line-clamp-1">&quot;{sub.rejection_reason}&quot;</p>
+                          )}
+                        </td>
+                        <td className="p-4 text-right">
+                          {sub.verification_status === 'PENDING_REVIEW' ? (
+                            <button
+                              type="button"
+                              onClick={() => setReviewingPayment(sub)}
+                              className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md transition flex items-center gap-1.5 ml-auto"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              Inspect &amp; Verify
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setReviewingPayment(sub)}
+                              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition ml-auto"
+                            >
+                              View Screenshot
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'clearances' && (
+      <>
       {/* Filters & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="relative flex-1 max-w-md">
@@ -386,6 +794,8 @@ export const HodDashboard: React.FC = () => {
           </table>
         </div>
       </div>
+      </>
+      )}
 
       {/* Rejection Modal for HOD */}
       {rejectingRequest && (
@@ -394,8 +804,23 @@ export const HodDashboard: React.FC = () => {
           onClose={() => setRejectingRequest(null)}
           title="Reject Final Clearance"
           stageName="HOD Final Review"
+          departmentName={rejectingRequest.department}
+          departmentQr={departmentQr}
           isClearanceAuthority={false}
           onSubmit={handleRejectClearance}
+        />
+      )}
+
+      {/* Payment Verification Modal */}
+      {reviewingPayment && (
+        <PaymentEvidenceModal
+          isOpen={Boolean(reviewingPayment)}
+          onClose={() => setReviewingPayment(null)}
+          submission={reviewingPayment}
+          reviewerId={user.id}
+          reviewerLabel="Department Payment Verification (HOD)"
+          onSuccess={loadData}
+          onSubmit={api.verifyPaymentEvidence}
         />
       )}
     </div>

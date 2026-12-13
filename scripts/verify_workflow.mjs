@@ -65,7 +65,7 @@ assert(newDept.code === 'AIML2', 'Admin can configure new department', newDept.n
 // ------------------------------------------------------------------------------
 console.log('\n--- TEST GROUP 3: Student Self-Registration — Create New Account (Section 22) ---');
 
-// Verify short password rejection (< 6 chars)
+// Verify short/weak password rejection (< 12 chars)
 let shortPwdBlocked = false;
 try {
   Engine.registerStudent({
@@ -78,7 +78,7 @@ try {
 } catch (err) {
   shortPwdBlocked = true;
 }
-assert(shortPwdBlocked, 'Password < 6 characters rejected by registration validation');
+assert(shortPwdBlocked, 'Weak/short password rejected by registration validation');
 
 const registeredStudent = Engine.registerStudent({
   fullName: 'Kavya Murthy',
@@ -87,7 +87,7 @@ const registeredStudent = Engine.registerStudent({
   academicYear: '2026-2027',
   semester: 5,
   email: 'kavya.1cr24cs099@cauvery.edu.in',
-  password: 'securePassword2026',
+  password: 'SecurePassword@2026',
 });
 
 assert(registeredStudent.student_id === '1CR24CS099', 'Student account registered successfully', registeredStudent.full_name);
@@ -102,7 +102,7 @@ try {
     studentId: '1CR24CS099', // same USN
     departmentId: cseDept.id,
     academicYear: '2026-2027',
-    password: 'securePassword2026',
+    password: 'SecurePassword@2026',
   });
 } catch (err) {
   duplicateBlocked = true;
@@ -113,7 +113,7 @@ assert(duplicateBlocked, 'Duplicate Student ID registration blocked by server co
 // TEST 4: Student & Staff Authentication
 // ------------------------------------------------------------------------------
 console.log('\n--- TEST GROUP 4: Secure Authentication ---');
-const authStudent = Engine.authenticateStudent('1CR24CS099', 'securePassword2026');
+const authStudent = Engine.authenticateStudent('1CR24CS099', 'SecurePassword@2026');
 assert(authStudent.id === registeredStudent.id, 'Student authenticates with USN and password');
 
 Engine.bootstrapInitialAdmin('admin@gmail.com', 'AdminSetupPass@2026');

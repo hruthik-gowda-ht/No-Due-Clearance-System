@@ -10,10 +10,15 @@ import { api } from '../services/api';
 import {
   NoDueRequest,
   StudentAcademicRecord,
+  PaymentQrConfig,
   PaymentSubmission,
   UserProfile,
   RejectionCategoryType,
+  REJECTION_REASON_OPTIONS,
   SubjectAttendanceRecord,
+  TeacherApprovalDecision,
+  IndependentTeacherRequestSummary,
+  StaffSubjectAssignment,
 } from '../types/database';
 import { StatusBadge } from '../components/StatusBadge';
 import { RejectionModal } from '../components/RejectionModal';
@@ -38,16 +43,26 @@ import {
   Lock,
   Unlock,
   RotateCcw,
+  History,
+  Building2,
 } from 'lucide-react';
 
 export const FacultyDashboard: React.FC = () => {
   const { user } = useAuth();
 
   const [requests, setRequests] = useState<NoDueRequest[]>([]);
+  const [subjectRequests, setSubjectRequests] = useState<NoDueRequest[]>([]);
   const [academicRecords, setAcademicRecords] = useState<StudentAcademicRecord[]>([]);
   const [pendingPayments, setPendingPayments] = useState<PaymentSubmission[]>([]);
+  const [reviewedPayments, setReviewedPayments] = useState<PaymentSubmission[]>([]);
+  const [departmentQr, setDepartmentQr] = useState<PaymentQrConfig | null>(null);
+  const [commonQr, setCommonQr] = useState<PaymentQrConfig | null>(null);
   const [students, setStudents] = useState<UserProfile[]>([]);
   const [subjectAttendanceRecords, setSubjectAttendanceRecords] = useState<SubjectAttendanceRecord[]>([]);
+  const [teacherDecisions, setTeacherDecisions] = useState<TeacherApprovalDecision[]>([]);
+  const [assignedSubjects, setAssignedSubjects] = useState<StaffSubjectAssignment[]>([]);
+  const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
+  const [independentStatuses, setIndependentStatuses] = useState<Record<string, IndependentTeacherRequestSummary>>({});
   const [threshold, setThreshold] = useState<number>(85);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -63,19 +78,14 @@ export const FacultyDashboard: React.FC = () => {
   // Section 35: Subject Decision Modal state
   const [decisionModalSub, setDecisionModalSub] = useState<SubjectAttendanceRecord | null>(null);
   const [decisionType, setDecisionType] = useState<'APPROVE' | 'REJECT' | 'CORRECTION_REQUIRED'>('APPROVE');
+  const [subjectRejectionCategory, setSubjectRejectionCategory] = useState<RejectionCategoryType | ''>('');
   const [decisionRemarks, setDecisionRemarks] = useState('');
 
-  // Inline subject attendance edit state (Section 33.B & 34)
+  // Inline subject attendance edit state
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
-  const [editSubjectPct, setEditSubjectPct] = useState<number | string>('');
   const [editClassesHeld, setEditClassesHeld] = useState<number | string>('');
   const [editClassesAttended, setEditClassesAttended] = useState<number | string>('');
   const [editSubjectRemarks, setEditSubjectRemarks] = useState<string>('');
-
-  // Inline attendance edit state (legacy / condonation)
-  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
-  const [editAttendanceVal, setEditAttendanceVal] = useState<number>(0);
-  const [editRemarksVal, setEditRemarksVal] = useState<string>('');
 
   const [notificationMsg, setNotificationMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -89,16 +99,24 @@ export const FacultyDashboard: React.FC = () => {
     if (!user) return;
     try {
       setIsLoading(true);
-      const [data, thresh] = await Promise.all([
+      const [data, thresh, deptQr] = await Promise.all([
         api.getFacultyDashboardData(user.id),
         api.getAttendanceThreshold(),
+        api.getActiveQrForDepartment(user.department_id || user.department),
       ]);
 
       setRequests(data.requests);
+      setSubjectRequests((data as any).subjectRequests || []);
       setAcademicRecords(data.academicRecords);
       setPendingPayments(data.pendingPayments);
+      setReviewedPayments((data as any).reviewedPayments || []);
+      setDepartmentQr(deptQr);
+      setCommonQr((data as any).commonQr || null);
       setStudents((data as any).students || []);
       setSubjectAttendanceRecords((data as any).subjectAttendanceRecords || []);
+      setTeacherDecisions((data as any).teacherDecisions || []);
+      setAssignedSubjects((data as any).assignedSubjects || []);
+      setIndependentStatuses((data as any).independentRequestStatuses || {});
       setThreshold(thresh);
     } catch (err) {
       console.error('Failed to load faculty dashboard:', err);
@@ -145,46 +163,76 @@ export const FacultyDashboard: React.FC = () => {
     await loadData();
   };
 
-  const handleSaveAttendance = async (recordId: string) => {
-    if (!user) return;
-    try {
-      await api.updateStudentAttendance(recordId, editAttendanceVal, editRemarksVal, user.id);
-      setEditingRecordId(null);
-      setNotificationMsg({ type: 'success', text: 'Attendance record updated successfully.' });
-      await loadData();
-    } catch (err: any) {
-      setNotificationMsg({ type: 'error', text: err.message || 'Failed to update attendance.' });
+  const validateSubjectClassCounts = (
+    heldRaw: unknown,
+    attendedRaw: unknown
+  ): {
+    valid: boolean;
+    isEmpty?: boolean;
+    shortError?: string;
+    fullError?: string;
+    held?: number;
+    attended?: number;
+    percentage?: number;
+  } => {
+    const heldStr = heldRaw === null || heldRaw === undefined ? '' : String(heldRaw).trim();
+    const attStr = attendedRaw === null || attendedRaw === undefined ? '' : String(attendedRaw).trim();
+
+    if (heldStr === '' || attStr === '') {
+      return {
+        valid: false,
+        isEmpty: true,
+        shortError: 'Enter both counts',
+        fullError: 'Please enter both Total Classes Conducted and Classes Attended.',
+      };
     }
+
+    const held = Number(heldStr);
+    const attended = Number(attStr);
+
+    if (!Number.isInteger(held) || held <= 0) {
+      return {
+        valid: false,
+        shortError: 'Conducted > 0',
+        fullError: 'Total Classes Conducted must be a positive whole number greater than zero.',
+      };
+    }
+    if (!Number.isInteger(attended) || attended < 0) {
+      return {
+        valid: false,
+        shortError: 'Attended >= 0',
+        fullError: 'Classes Attended must be a whole number greater than or equal to zero.',
+      };
+    }
+    if (attended > held) {
+      return {
+        valid: false,
+        shortError: 'Attended > Conducted!',
+        fullError: 'Classes Attended cannot exceed Total Classes Conducted.',
+      };
+    }
+
+    return {
+      valid: true,
+      held,
+      attended,
+      percentage: Math.round((attended / held) * 10000) / 100,
+    };
   };
 
   const handleSaveSubjectAttendance = async (sub: SubjectAttendanceRecord) => {
     if (!user) return;
     try {
       setNotificationMsg(null);
-      const heldStr = String(editClassesHeld).trim();
-      const attendedStr = String(editClassesAttended).trim();
-
-      if (heldStr === '' || attendedStr === '') {
-        throw new Error('Please enter both Total Classes Conducted and Classes Attended.');
-      }
-
-      const held = Number(heldStr);
-      const attended = Number(attendedStr);
-
-      if (!Number.isInteger(held) || held <= 0) {
-        throw new Error('Total Classes Conducted must be a positive whole number greater than zero.');
-      }
-      if (!Number.isInteger(attended) || attended < 0) {
-        throw new Error('Classes Attended must be a whole number greater than or equal to zero.');
-      }
-      if (attended > held) {
-        throw new Error('Classes Attended cannot exceed Total Classes Conducted.');
+      const check = validateSubjectClassCounts(editClassesHeld, editClassesAttended);
+      if (!check.valid || check.held === undefined || check.attended === undefined) {
+        throw new Error(check.fullError || 'Please enter valid attendance counts.');
       }
 
       await api.recordSubjectAttendance({
         subjectRecordId: sub.id,
-        classesHeld: held,
-        classesAttended: attended,
+        classesHeld: check.held,
+        classesAttended: check.attended,
         remarks: editSubjectRemarks.trim() || undefined,
         facultyId: user.id,
       });
@@ -203,6 +251,7 @@ export const FacultyDashboard: React.FC = () => {
   ) => {
     setDecisionModalSub(sub);
     setDecisionType(type);
+    setSubjectRejectionCategory('');
     setDecisionRemarks('');
   };
 
@@ -210,8 +259,13 @@ export const FacultyDashboard: React.FC = () => {
     if (!user || !decisionModalSub) return;
     try {
       setNotificationMsg(null);
-      if (decisionType === 'REJECT' && !decisionRemarks.trim()) {
-        throw new Error('Please provide an explanation when rejecting attendance.');
+      if (decisionType === 'REJECT') {
+        if (!subjectRejectionCategory) {
+          throw new Error('Please select a rejection reason (No Assignment, Attendance Shortage, or Other).');
+        }
+        if (subjectRejectionCategory === 'other' && !decisionRemarks.trim()) {
+          throw new Error('Explanation is mandatory when "Other" rejection reason is selected.');
+        }
       }
       if (decisionType === 'CORRECTION_REQUIRED' && !decisionRemarks.trim()) {
         throw new Error('Please provide instructions for the required correction.');
@@ -222,6 +276,7 @@ export const FacultyDashboard: React.FC = () => {
         facultyId: user.id,
         decision: decisionType,
         remarks: decisionRemarks.trim() || undefined,
+        rejectionCategory: decisionType === 'REJECT' ? (subjectRejectionCategory as RejectionCategoryType) : undefined,
       });
 
       setDecisionModalSub(null);
@@ -249,7 +304,13 @@ export const FacultyDashboard: React.FC = () => {
     );
   }
 
-  // Filter requests
+  const getMyStatusForRequest = (req: NoDueRequest): string => {
+    const summary = independentStatuses[req.id];
+    if (summary) return summary.teacher_status;
+    return String(req.faculty_status || 'PENDING').toUpperCase();
+  };
+
+  // Filter requests based on THIS teacher's independent approval status
   const filteredRequests = requests.filter((req) => {
     const student = req.student || students.find((s) => s.id === req.student_id);
     const matchesSearch =
@@ -257,36 +318,497 @@ export const FacultyDashboard: React.FC = () => {
       student?.student_id?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       req.id.toLowerCase().includes(searchQuery.toLowerCase());
 
+    const myStatus = getMyStatusForRequest(req).toLowerCase();
     const matchesStatus =
-      statusFilter === 'all' || req.faculty_status?.toLowerCase() === statusFilter.toLowerCase();
+      statusFilter === 'all' ||
+      (statusFilter === 'pending'
+        ? myStatus === 'pending' || myStatus === 'correction_required'
+        : myStatus === statusFilter.toLowerCase());
 
     return matchesSearch && matchesStatus;
   });
 
+  // Independent teacher task partitions (Pending vs Completed) & Subject-Grouped Helpers
+  const mySubjectRecords = subjectAttendanceRecords.filter(
+    (s) => s.faculty_id === user.id || user.role === 'admin'
+  );
+  const matchesSubjectSearch = (s: SubjectAttendanceRecord) => {
+    if (subjectFilter !== 'ALL' && s.subject_name.toLowerCase() !== subjectFilter.toLowerCase()) {
+      return false;
+    }
+    if (!searchQuery) return true;
+    const student = students.find((st) => st.id === s.student_id);
+    const q = searchQuery.toLowerCase();
+    return (
+      s.subject_name.toLowerCase().includes(q) ||
+      Boolean(student?.full_name.toLowerCase().includes(q)) ||
+      Boolean(student?.student_id?.toLowerCase().includes(q))
+    );
+  };
+  const allPendingSubjectTasks = mySubjectRecords.filter((s) => s.approval_status !== 'APPROVED');
+  const allCompletedSubjectTasks = mySubjectRecords.filter((s) => s.approval_status === 'APPROVED');
+  const pendingSubjectTasks = allPendingSubjectTasks.filter(matchesSubjectSearch);
+  const completedSubjectTasks = allCompletedSubjectTasks.filter(matchesSubjectSearch);
+
+  const uniqueSubjectFilterNames = Array.from(
+    new Set([
+      ...assignedSubjects.map((a) => a.subject_name),
+      ...mySubjectRecords.map((r) => r.subject_name),
+      ...teacherDecisions.map((d) => d.subject_name),
+    ])
+  ).sort((a, b) => a.localeCompare(b));
+
+  const groupItemsBySubject = <T extends { subject_name: string; semester?: number; request_id?: string }>(
+    items: T[]
+  ): { subjectName: string; semester?: number; items: T[] }[] => {
+    const groups = new Map<string, { subjectName: string; semester?: number; items: T[] }>();
+    items.forEach((item) => {
+      const semFromAssign = assignedSubjects.find(
+        (a) => a.subject_name.toLowerCase() === item.subject_name.toLowerCase()
+      )?.semester;
+      const sem = item.semester ?? findParentRequest(item.request_id || '')?.semester ?? semFromAssign;
+      const key = `${item.subject_name.trim().toLowerCase()}::${sem ?? ''}`;
+      if (!groups.has(key)) {
+        groups.set(key, { subjectName: item.subject_name, semester: sem, items: [] });
+      }
+      groups.get(key)!.items.push(item);
+    });
+    return Array.from(groups.values()).sort(
+      (a, b) => (a.semester || 0) - (b.semester || 0) || a.subjectName.localeCompare(b.subjectName)
+    );
+  };
+
+  const pendingGroupedBySubject = groupItemsBySubject(pendingSubjectTasks);
+  const completedGroupedBySubject = groupItemsBySubject(completedSubjectTasks);
+  const filteredTeacherDecisions = teacherDecisions.filter((d) => {
+    if (subjectFilter !== 'ALL' && d.subject_name.toLowerCase() !== subjectFilter.toLowerCase()) {
+      return false;
+    }
+    if (!searchQuery) return true;
+    const parentReq = findParentRequest(d.request_id);
+    const student = students.find((st) => st.id === parentReq?.student_id);
+    const q = searchQuery.toLowerCase();
+    return (
+      d.subject_name.toLowerCase().includes(q) ||
+      Boolean(student?.full_name.toLowerCase().includes(q)) ||
+      Boolean(student?.student_id?.toLowerCase().includes(q))
+    );
+  });
+  const historyGroupedBySubject = groupItemsBySubject(filteredTeacherDecisions);
+
+  const renderGroupedSubjectTaskSection = (
+    groups: { subjectName: string; semester?: number; items: SubjectAttendanceRecord[] }[],
+    mode: 'pending' | 'completed',
+    emptyMessage: string
+  ) => {
+    if (groups.length === 0) {
+      return (
+        <div className="p-8 text-center text-slate-400 text-xs">{emptyMessage}</div>
+      );
+    }
+
+    return (
+      <div className="divide-y divide-slate-800">
+        {groups.map((grp) => (
+          <div key={`${mode}-${grp.subjectName}-${grp.semester ?? 'all'}`}>
+            <div className="px-4 py-2.5 bg-slate-900/90 border-b border-slate-800/80 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="text-xs font-bold text-slate-100">{grp.subjectName}</span>
+                {grp.semester && (
+                  <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-blue-300">
+                    Sem {grp.semester}
+                  </span>
+                )}
+              </div>
+              <span
+                className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                  mode === 'completed'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                }`}
+              >
+                {grp.items.length} {mode === 'completed' ? 'approved' : 'pending'}
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-900/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
+                  <tr>
+                    <th className="p-4">Student</th>
+                    <th className="p-4">Subject &amp; Teacher</th>
+                    <th className="p-4">Entry Status</th>
+                    <th className="p-4">Attendance Value</th>
+                    <th className="p-4">Approval Status</th>
+                    <th className="p-4">Remarks</th>
+                    <th className="p-4 text-right">{mode === 'completed' ? 'Status' : 'Actions'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {grp.items.map((sub) => renderSubjectTaskRow(sub, mode))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const findParentRequest = (requestId: string): NoDueRequest | undefined =>
+    requests.find((r) => r.id === requestId) || subjectRequests.find((r) => r.id === requestId);
+
+  const renderSubjectTaskRow = (sub: SubjectAttendanceRecord, mode: 'pending' | 'completed') => {
+    const isEditing = editingSubjectId === sub.id;
+    const student = students.find((st) => st.id === sub.student_id);
+    const parentReq = findParentRequest(sub.request_id);
+    const savedCountsCheck = validateSubjectClassCounts(
+      sub.classes_held ?? (sub as any).classes_conducted,
+      sub.classes_attended
+    );
+    const isEntered = sub.status === 'ENTERED' && sub.attendance_percentage !== null && savedCountsCheck.valid;
+    const inlineCountsCheck = isEditing ? validateSubjectClassCounts(editClassesHeld, editClassesAttended) : null;
+    const isAssignedTeacher = sub.faculty_id === user.id || user.role === 'admin';
+    const isApproved = sub.approval_status === 'APPROVED';
+    const isRejected = sub.approval_status === 'REJECTED';
+    const isCorrectionRequired = sub.approval_status === 'CORRECTION_REQUIRED';
+
+    return (
+      <tr key={sub.id} className="hover:bg-slate-800/30 transition">
+        <td className="p-4">
+          <p className="font-bold text-slate-200">{student?.full_name || 'Student'}</p>
+          <p className="font-mono text-slate-400 text-[11px]">{student?.student_id || sub.student_id}</p>
+          {parentReq && (
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              Overall Stage:{' '}
+              <span className={parentReq.faculty_status === 'APPROVED' ? 'text-emerald-400 font-semibold' : 'text-amber-300 font-semibold'}>
+                {parentReq.faculty_status === 'APPROVED' ? 'Academic Approved' : 'Pending Faculty Review'}
+              </span>
+            </p>
+          )}
+        </td>
+        <td className="p-4">
+          <p className="font-semibold text-slate-200">{sub.subject_name}</p>
+          <p className="text-slate-500 text-[11px]">Sem {sub.semester} ({sub.academic_year})</p>
+          <p className="text-[10px] text-indigo-400 mt-0.5">Teacher: {sub.faculty_name}</p>
+        </td>
+        <td className="p-4">
+          {isEntered ? (
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
+              ENTERED
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
+              AWAITING ENTRY
+            </span>
+          )}
+        </td>
+        <td className="p-4 font-mono font-bold">
+          {isEditing ? (
+            <div className="space-y-1.5 min-w-[220px]">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[9px] uppercase tracking-wider text-slate-400 font-bold mb-0.5">
+                    Conducted <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="e.g. 40"
+                    value={editClassesHeld}
+                    onChange={(e) => setEditClassesHeld(e.target.value)}
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-indigo-500 text-slate-100 text-xs font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[9px] uppercase tracking-wider text-slate-400 font-bold mb-0.5">
+                    Attended <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="e.g. 34"
+                    value={editClassesAttended}
+                    onChange={(e) => setEditClassesAttended(e.target.value)}
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-indigo-500 text-slate-100 text-xs font-mono focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] pt-0.5">
+                <span className="text-slate-400 text-[10px]">Calculated:</span>
+                {inlineCountsCheck?.valid ? (
+                  <span
+                    className={`font-mono font-bold text-xs px-2 py-0.5 rounded ${
+                      (inlineCountsCheck.percentage ?? 0) >= threshold
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                    }`}
+                  >
+                    {(inlineCountsCheck.percentage ?? 0).toFixed(2)}%
+                  </span>
+                ) : (
+                  <span
+                    className={`text-[10px] ${
+                      inlineCountsCheck?.isEmpty ? 'text-slate-500 italic' : 'text-rose-400'
+                    }`}
+                  >
+                    {inlineCountsCheck?.shortError || 'Enter both counts'}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : isEntered ? (
+            <div>
+              <span className={sub.attendance_percentage! >= threshold ? 'text-emerald-400 text-sm' : 'text-rose-400 text-sm'}>
+                {sub.attendance_percentage}%
+              </span>
+              {(typeof sub.classes_held === 'number' || typeof (sub as any).classes_conducted === 'number') && typeof sub.classes_attended === 'number' && (
+                <span className="text-[10px] text-slate-500 block font-normal">
+                  {sub.classes_attended} / {sub.classes_held ?? (sub as any).classes_conducted} classes
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="text-slate-400 italic text-[11px] font-medium bg-slate-800/80 px-2 py-1 rounded border border-slate-700/60">
+              Attendance Not Entered
+            </span>
+          )}
+        </td>
+        <td className="p-4">
+          {isApproved ? (
+            <div className="space-y-1">
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold inline-flex items-center gap-1">
+                <Check className="w-3 h-3 text-emerald-400" />
+                Approved (Completed)
+              </span>
+              {sub.approved_at && (
+                <p className="text-[10px] text-slate-500 font-mono">
+                  {new Date(sub.approved_at).toLocaleString()}
+                </p>
+              )}
+            </div>
+          ) : isRejected ? (
+            <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold inline-flex items-center gap-1">
+              <X className="w-3 h-3 text-rose-400" />
+              Rejected
+            </span>
+          ) : isCorrectionRequired ? (
+            <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[10px] font-bold inline-flex items-center gap-1">
+              <RotateCcw className="w-3 h-3 text-purple-400" />
+              Correction Required
+            </span>
+          ) : isEntered ? (
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold inline-flex items-center gap-1">
+              <Clock className="w-3 h-3 text-amber-400" />
+              Awaiting Approval
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold inline-flex items-center gap-1">
+              <Clock className="w-3 h-3 text-slate-400" />
+              Waiting for Attendance
+            </span>
+          )}
+        </td>
+        <td className="p-4">
+          {isEditing ? (
+            <input
+              type="text"
+              placeholder="Remarks..."
+              value={editSubjectRemarks}
+              onChange={(e) => setEditSubjectRemarks(e.target.value)}
+              className="w-full px-2 py-1 rounded bg-slate-900 border border-indigo-500 text-slate-100 text-xs"
+            />
+          ) : (
+            <span className="text-slate-400 italic">
+              {sub.approval_remarks || sub.rejection_remarks || sub.remarks || '—'}
+            </span>
+          )}
+        </td>
+        <td className="p-4 text-right">
+          {isEditing ? (
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handleSaveSubjectAttendance(sub)}
+                disabled={!inlineCountsCheck?.valid}
+                className={`p-1.5 rounded-lg shadow-sm transition ${
+                  inlineCountsCheck?.valid
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
+                }`}
+                title={
+                  inlineCountsCheck?.valid
+                    ? 'Save Attendance'
+                    : inlineCountsCheck?.fullError || 'Enter valid attendance counts first.'
+                }
+              >
+                <Save className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingSubjectId(null)}
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+                title="Cancel"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-end gap-1.5">
+              {isAssignedTeacher ? (
+                mode === 'completed' ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                    <Lock className="w-3 h-3" />
+                    Completed
+                  </span>
+                ) : (
+                  <>
+                    {!sub.is_locked ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSubjectId(sub.id);
+                          setEditClassesHeld(
+                            sub.classes_held !== undefined
+                              ? String(sub.classes_held)
+                              : (sub as any).classes_conducted !== undefined
+                              ? String((sub as any).classes_conducted)
+                              : ''
+                          );
+                          setEditClassesAttended(sub.classes_attended !== undefined ? String(sub.classes_attended) : '');
+                          setEditSubjectRemarks(sub.remarks || '');
+                        }}
+                        className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-indigo-600 transition"
+                        title="Enter / Edit Attendance"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      <span className="p-1.5 text-slate-500" title="Attendance locked after approval">
+                        <Lock className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSubjectDecision(sub, 'APPROVE')}
+                      disabled={!isEntered || isApproved}
+                      title={
+                        !isEntered
+                          ? 'Approval blocked: Enter and save valid attendance first.'
+                          : isApproved
+                          ? 'Attendance already approved by subject teacher.'
+                          : 'Approve Attendance for this Subject'
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                        isEntered && !isApproved
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                      }`}
+                    >
+                      <Check className="w-3 h-3" />
+                      Approve
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSubjectDecision(sub, 'REJECT')}
+                      disabled={!isEntered || isApproved}
+                      title={
+                        !isEntered
+                          ? 'Rejection blocked: Enter and save valid attendance first.'
+                          : isApproved
+                          ? 'Approved attendance is locked against ordinary changes.'
+                          : 'Reject attendance for this subject'
+                      }
+                      className={`p-1.5 rounded-lg border transition ${
+                        isEntered && !isApproved
+                          ? 'text-rose-300 bg-rose-950/40 hover:bg-rose-900/60 border-rose-800/50'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed border-slate-700'
+                      }`}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSubjectDecision(sub, 'CORRECTION_REQUIRED')}
+                      disabled={!isEntered || isApproved}
+                      title={
+                        !isEntered
+                          ? 'Correction blocked: Enter and save valid attendance first.'
+                          : isApproved
+                          ? 'Approved attendance is locked against ordinary changes.'
+                          : 'Request attendance correction'
+                      }
+                      className={`p-1.5 rounded-lg border transition ${
+                        isEntered && !isApproved
+                          ? 'text-purple-300 bg-purple-950/40 hover:bg-purple-900/60 border-purple-800/50'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed border-slate-700'
+                      }`}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )
+              ) : (
+                <span className="text-[10px] text-slate-500 italic">
+                  Assigned to {sub.faculty_name}
+                </span>
+              )}
+            </div>
+          )}
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 animate-in fade-in">
       {/* Faculty Advisor Header */}
-      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/80 shadow-2xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/70 shadow-2xl relative overflow-hidden">
+        <div className="absolute top-0 left-8 right-8 h-px bg-gradient-to-r from-transparent via-indigo-400/50 to-transparent pointer-events-none" />
+        <div className="absolute -top-16 right-0 w-96 h-96 bg-indigo-600/15 rounded-full blur-3xl pointer-events-none" />
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center text-white text-2xl font-black shadow-lg shadow-indigo-500/20 border border-indigo-400/30 flex-shrink-0">
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-600 via-blue-600 to-purple-600 flex items-center justify-center text-white text-2xl font-black shadow-xl shadow-indigo-500/25 border border-white/20 flex-shrink-0">
               <GraduationCap className="w-8 h-8" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-black text-slate-100">{user.full_name}</h1>
-                <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-xs font-bold">
+                <h1 className="text-2xl font-black text-white tracking-tight">{user.full_name}</h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-xs font-bold">
                   Faculty Advisor
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                Department of {user.department} • Academic & Payment Verification Authority
+                Department of {user.department} • Academic &amp; Payment Verification Authority
               </p>
+              {assignedSubjects.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                    Assigned Subjects:
+                  </span>
+                  {assignedSubjects.map((sa) => (
+                    <span
+                      key={sa.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-[11px] font-medium"
+                    >
+                      <BookOpen className="w-3 h-3 text-indigo-400" />
+                      {sa.subject_name}
+                      <span className="text-[10px] font-mono text-blue-300">(Sem {sa.semester})</span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Configured Threshold Indicator (Section 7.2) */}
-          <div className="flex items-center gap-4 p-4 rounded-2xl bg-slate-900/90 border border-slate-700/80">
+          <div className="flex items-center gap-4 p-4 rounded-2xl bg-slate-950/75 border border-slate-700/70 shadow-inner backdrop-blur-md">
             <div className="text-right">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
                 Required Attendance Threshold
@@ -346,6 +868,11 @@ export const FacultyDashboard: React.FC = () => {
           >
             <Users className="w-4 h-4" />
             Assigned Students & Attendance Records ({academicRecords.length})
+            {allPendingSubjectTasks.length > 0 && (
+              <span className="ml-1 px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
+                {allPendingSubjectTasks.length} pending
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -375,6 +902,29 @@ export const FacultyDashboard: React.FC = () => {
       {/* Tab 1: Academic Verification Queue */}
       {activeTab === 'academic' && (
         <div className="space-y-6">
+          {allPendingSubjectTasks.length > 0 && (
+            <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Clock className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    You have {allPendingSubjectTasks.length} pending subject attendance approval task{allPendingSubjectTasks.length > 1 ? 's' : ''}.
+                  </p>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Your approval status is tracked independently per assigned subject without marking the student&apos;s overall request approved until every required teacher approves.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('attendance')}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition flex-shrink-0"
+              >
+                Open Pending Tasks ({allPendingSubjectTasks.length})
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
@@ -416,14 +966,15 @@ export const FacultyDashboard: React.FC = () => {
                     <th className="p-4">Attendance</th>
                     <th className="p-4">Subject Approvals</th>
                     <th className="p-4">Eligibility</th>
-                    <th className="p-4">Academic Status</th>
+                    <th className="p-4">My Approval Status</th>
+                    <th className="p-4">Overall Academic Stage</th>
                     <th className="p-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
                   {filteredRequests.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-8 text-center text-slate-500">
+                      <td colSpan={8} className="p-8 text-center text-slate-500">
                         No clearance requests found matching filter criteria.
                       </td>
                     </tr>
@@ -447,6 +998,8 @@ export const FacultyDashboard: React.FC = () => {
                       const isEligible = hasAttendanceEntered && acad!.attendance_percentage! >= threshold;
                       const isAllSubjectApproved = acad?.all_subject_approvals_completed !== false;
                       const canApproveAcademic = hasAttendanceEntered && isEligible && isAllSubjectApproved;
+                      const mySummary = independentStatuses[req.id];
+                      const myStatus = getMyStatusForRequest(req);
 
                       let approveTitle = 'Approve Academic Verification';
                       if (!hasAttendanceEntered) {
@@ -534,7 +1087,40 @@ export const FacultyDashboard: React.FC = () => {
                             )}
                           </td>
                           <td className="p-4">
+                            {myStatus === 'APPROVED' ? (
+                              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold inline-flex items-center gap-1">
+                                <Check className="w-3 h-3 text-emerald-400" />
+                                Approved
+                              </span>
+                            ) : myStatus === 'REJECTED' ? (
+                              <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold inline-flex items-center gap-1">
+                                <X className="w-3 h-3 text-rose-400" />
+                                Rejected
+                              </span>
+                            ) : myStatus === 'CORRECTION_REQUIRED' ? (
+                              <span className="px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[10px] font-bold inline-flex items-center gap-1">
+                                <RotateCcw className="w-3 h-3 text-purple-400" />
+                                Correction Needed
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-amber-400" />
+                                Pending
+                              </span>
+                            )}
+                            {mySummary && mySummary.my_subjects_total > 0 && (
+                              <p className="text-[10px] text-slate-400 mt-1">
+                                My Subjects: {mySummary.my_subjects_approved}/{mySummary.my_subjects_total} Approved
+                              </p>
+                            )}
+                          </td>
+                          <td className="p-4">
                             <StatusBadge status={req.faculty_status} type="stage" size="sm" />
+                            {mySummary?.all_teachers_approved && req.faculty_status?.toUpperCase() === 'PENDING' && (
+                              <p className="text-[10px] text-emerald-400 mt-1 font-medium">
+                                All subjects approved — ready for sign-off
+                              </p>
+                            )}
                             {req.faculty_remarks && (
                               <p className="text-[10px] text-slate-400 italic mt-1 line-clamp-1">
                                 "{req.faculty_remarks}"
@@ -599,14 +1185,35 @@ export const FacultyDashboard: React.FC = () => {
       {/* Tab 2: Payment Evidence Verification Queue (Section 4.2 & 13, Step 5) */}
       {activeTab === 'payments' && (
         <div className="space-y-6">
-          <div className="p-4 rounded-2xl bg-purple-950/20 border border-purple-900/40 text-xs text-purple-300 flex items-start gap-3">
-            <ShieldAlert className="w-5 h-5 text-purple-400 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">Payment Evidence Verification Responsibility</p>
-              <p className="mt-0.5 leading-relaxed text-slate-300">
-                Rule 4.2: As the assigned faculty advisor, verify external payment screenshots for your students. Confirming a payment will return the relevant clearance item to <strong>Pending</strong> for the clearance authority to conduct their final clearance approval.
-              </p>
+          <div className="p-4 rounded-2xl bg-purple-950/20 border border-purple-900/40 text-xs text-purple-300 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-purple-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Payment Evidence Verification Responsibility</p>
+                <p className="mt-0.5 leading-relaxed text-slate-300">
+                  Rule 4.2: Verify payment screenshots and UTR references submitted by your assigned students. Confirming a payment verifies only payment status and returns the request to Pending for separate academic review.
+                </p>
+              </div>
             </div>
+
+            {commonQr && commonQr.is_active && commonQr.qr_image_url ? (
+              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-900/90 border border-slate-700/70 flex-shrink-0">
+                <img
+                  src={commonQr.qr_image_url}
+                  alt="Common Institutional QR"
+                  className="w-12 h-12 rounded-lg bg-white p-1 object-contain"
+                />
+                <div className="text-[11px]">
+                  <span className="text-[10px] font-bold uppercase text-emerald-400 block">Common QR (Read-Only)</span>
+                  <p className="font-bold text-slate-200">{commonQr.title}</p>
+                  <p className="font-mono text-blue-300">{commonQr.upi_id}</p>
+                </div>
+              </div>
+            ) : (
+              <div className="px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-800 text-[11px] text-slate-400 flex-shrink-0">
+                Common Payment QR not yet configured by HOD.
+              </div>
+            )}
           </div>
 
           <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
@@ -614,31 +1221,31 @@ export const FacultyDashboard: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-900/80 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
                   <tr>
-                    <th className="p-4">Student</th>
-                    <th className="p-4">Authority</th>
+                    <th className="p-4">Student &amp; USN</th>
+                    <th className="p-4">Request ID &amp; Dept</th>
                     <th className="p-4">Amount</th>
                     <th className="p-4">UTR / Ref</th>
-                    <th className="p-4">Uploaded At</th>
+                    <th className="p-4">Status</th>
                     <th className="p-4 text-right">Review Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {pendingPayments.length === 0 ? (
+                  {pendingPayments.length === 0 && reviewedPayments.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="p-8 text-center text-slate-500">
-                        No pending payment screenshots awaiting faculty verification.
+                        No department attendance fine payment submissions recorded yet.
                       </td>
                     </tr>
                   ) : (
-                    pendingPayments.map((sub) => (
+                    [...pendingPayments, ...reviewedPayments].map((sub) => (
                       <tr key={sub.id} className="hover:bg-slate-800/30 transition">
-                        <td className="p-4 font-bold text-slate-200">
-                          {sub.student_name}
+                        <td className="p-4">
+                          <p className="font-bold text-slate-200">{sub.student_name}</p>
+                          <p className="font-mono text-slate-400 text-[11px]">{sub.student_usn || 'N/A'}</p>
                         </td>
                         <td className="p-4">
-                          <span className="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-bold uppercase text-slate-300">
-                            {sub.authority}
-                          </span>
+                          <p className="font-mono font-bold text-blue-300">{sub.request_code || sub.request_id}</p>
+                          <p className="text-slate-400 text-[11px]">{sub.department || user.department}</p>
                         </td>
                         <td className="p-4 font-mono font-bold text-emerald-400 text-sm">
                           ₹ {sub.amount.toFixed(2)}
@@ -646,18 +1253,31 @@ export const FacultyDashboard: React.FC = () => {
                         <td className="p-4 font-mono text-slate-300">
                           {sub.transaction_reference || 'N/A'}
                         </td>
-                        <td className="p-4 text-slate-400">
-                          {new Date(sub.created_at).toLocaleString()}
+                        <td className="p-4">
+                          <StatusBadge status={sub.verification_status} type="payment" size="sm" />
+                          {sub.rejection_reason && (
+                            <p className="text-[10px] text-rose-300 mt-1 line-clamp-1">&quot;{sub.rejection_reason}&quot;</p>
+                          )}
                         </td>
                         <td className="p-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setReviewingPayment(sub)}
-                            className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md transition flex items-center gap-1.5 ml-auto"
-                          >
-                            <CreditCard className="w-3.5 h-3.5" />
-                            Review Evidence
-                          </button>
+                          {sub.verification_status === 'PENDING_REVIEW' ? (
+                            <button
+                              type="button"
+                              onClick={() => setReviewingPayment(sub)}
+                              className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md transition flex items-center gap-1.5 ml-auto"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              Review Evidence
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setReviewingPayment(sub)}
+                              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition ml-auto"
+                            >
+                              View Screenshot
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -682,298 +1302,190 @@ export const FacultyDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Section 1: Assigned Subject Attendance Queue */}
+          {/* Search Bar & Subject Filter for Subject Tasks */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search by student name, USN, or subject..."
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              {uniqueSubjectFilterNames.length > 1 && (
+                <select
+                  value={subjectFilter}
+                  onChange={(e) => setSubjectFilter(e.target.value)}
+                  className="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="ALL">All Assigned Subjects ({uniqueSubjectFilterNames.length})</option>
+                  {uniqueSubjectFilterNames.map((subName) => (
+                    <option key={subName} value={subName}>
+                      {subName}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] font-mono">
+              <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">
+                Pending: {allPendingSubjectTasks.length}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
+                Completed: {allCompletedSubjectTasks.length}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-bold">
+                History: {teacherDecisions.length}
+              </span>
+            </div>
+          </div>
+
+          {/* Section 1A: Pending Subject Approval Tasks (Grouped by Subject) */}
           <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
             <div className="p-4 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-indigo-400" />
-                <h3 className="text-sm font-bold text-slate-100">Assigned Subject Records Awaiting / Entered</h3>
+                <BookOpen className="w-4 h-4 text-amber-400" />
+                <h3 className="text-sm font-bold text-slate-100">Pending Subject Approval Tasks (Grouped by Subject)</h3>
               </div>
-              <span className="text-[11px] text-slate-400 font-mono">
-                {subjectAttendanceRecords.filter((s) => s.faculty_id === user.id || user.role === 'admin').length} assigned subject entries
+              <span className="text-[11px] text-amber-300 font-mono font-bold">
+                {pendingSubjectTasks.length} pending
               </span>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-900/80 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
-                  <tr>
-                    <th className="p-4">Student</th>
-                    <th className="p-4">Subject & Teacher</th>
-                    <th className="p-4">Entry Status</th>
-                    <th className="p-4">Attendance Value</th>
-                    <th className="p-4">Approval Status</th>
-                    <th className="p-4">Remarks</th>
-                    <th className="p-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800">
-                  {subjectAttendanceRecords
-                    .filter((s) => s.faculty_id === user.id || user.role === 'admin')
-                    .filter((s) => {
-                      const student = students.find((st) => st.id === s.student_id);
-                      return (
-                        !searchQuery ||
-                        s.subject_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                        student?.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                        student?.student_id?.toLowerCase().includes(searchQuery.toLowerCase())
-                      );
-                    })
-                    .map((sub) => {
-                      const isEditing = editingSubjectId === sub.id;
-                      const student = students.find((st) => st.id === sub.student_id);
-                      const isEntered = sub.status === 'ENTERED' && sub.attendance_percentage !== null;
-                      const isAssignedTeacher = sub.faculty_id === user.id || user.role === 'admin';
-                      const isApproved = sub.approval_status === 'APPROVED';
-                      const isRejected = sub.approval_status === 'REJECTED';
-                      const isCorrectionRequired = sub.approval_status === 'CORRECTION_REQUIRED';
+            {renderGroupedSubjectTaskSection(
+              pendingGroupedBySubject,
+              'pending',
+              searchQuery || subjectFilter !== 'ALL'
+                ? 'No pending subject tasks match your filter.'
+                : 'No pending subject approval tasks. Completed approvals are listed below.'
+            )}
+          </div>
 
-                      return (
-                        <tr key={sub.id} className="hover:bg-slate-800/30 transition">
-                          <td className="p-4">
-                            <p className="font-bold text-slate-200">{student?.full_name || 'Student'}</p>
-                            <p className="font-mono text-slate-400 text-[11px]">{student?.student_id || sub.student_id}</p>
-                          </td>
-                          <td className="p-4">
-                            <p className="font-semibold text-slate-200">{sub.subject_name}</p>
-                            <p className="text-slate-500 text-[11px]">Sem {sub.semester} ({sub.academic_year})</p>
-                            <p className="text-[10px] text-indigo-400 mt-0.5">Teacher: {sub.faculty_name}</p>
-                          </td>
-                          <td className="p-4">
-                            {isEntered ? (
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
-                                ENTERED
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
-                                AWAITING ENTRY
-                              </span>
-                            )}
-                          </td>
-                          <td className="p-4 font-mono font-bold">
-                            {isEditing ? (
-                              <div className="space-y-1.5 min-w-[220px]">
-                                <div className="grid grid-cols-2 gap-2">
-                                  <div>
-                                    <label className="block text-[9px] uppercase tracking-wider text-slate-400 font-bold mb-0.5">
-                                      Conducted <span className="text-rose-400">*</span>
-                                    </label>
-                                    <input
-                                      type="number"
-                                      min="1"
-                                      step="1"
-                                      placeholder="e.g. 40"
-                                      value={editClassesHeld}
-                                      onChange={(e) => setEditClassesHeld(e.target.value)}
-                                      className="w-full px-2 py-1 rounded bg-slate-900 border border-indigo-500 text-slate-100 text-xs font-mono focus:outline-none"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="block text-[9px] uppercase tracking-wider text-slate-400 font-bold mb-0.5">
-                                      Attended <span className="text-rose-400">*</span>
-                                    </label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="1"
-                                      placeholder="e.g. 34"
-                                      value={editClassesAttended}
-                                      onChange={(e) => setEditClassesAttended(e.target.value)}
-                                      className="w-full px-2 py-1 rounded bg-slate-900 border border-indigo-500 text-slate-100 text-xs font-mono focus:outline-none"
-                                    />
-                                  </div>
-                                </div>
-
-                                {/* Live calculated percentage preview (Section 34.A & B) */}
-                                <div className="flex items-center justify-between text-[11px] pt-0.5">
-                                  <span className="text-slate-400 text-[10px]">Calculated:</span>
-                                  {(() => {
-                                    const h = Number(editClassesHeld);
-                                    const a = Number(editClassesAttended);
-                                    const hasHeld = editClassesHeld !== '' && !isNaN(h);
-                                    const hasAtt = editClassesAttended !== '' && !isNaN(a);
-
-                                    if (!hasHeld || !hasAtt) {
-                                      return <span className="text-slate-500 italic text-[10px]">Enter both counts</span>;
-                                    }
-                                    if (!Number.isInteger(h) || h <= 0) {
-                                      return <span className="text-rose-400 text-[10px]">Conducted &gt; 0</span>;
-                                    }
-                                    if (!Number.isInteger(a) || a < 0) {
-                                      return <span className="text-rose-400 text-[10px]">Attended &ge; 0</span>;
-                                    }
-                                    if (a > h) {
-                                      return <span className="text-rose-400 text-[10px]">Attended &gt; Conducted!</span>;
-                                    }
-                                    const calc = Math.round((a / h) * 10000) / 100;
-                                    return (
-                                      <span className={`font-mono font-bold text-xs px-2 py-0.5 rounded ${calc >= threshold ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'}`}>
-                                        {calc.toFixed(2)}%
-                                      </span>
-                                    );
-                                  })()}
-                                </div>
-                              </div>
-                            ) : isEntered ? (
-                              <div>
-                                <span className={sub.attendance_percentage! >= threshold ? 'text-emerald-400 text-sm' : 'text-rose-400 text-sm'}>
-                                  {sub.attendance_percentage}%
-                                </span>
-                                {(typeof sub.classes_held === 'number' || typeof (sub as any).classes_conducted === 'number') && typeof sub.classes_attended === 'number' && (
-                                  <span className="text-[10px] text-slate-500 block font-normal">
-                                    {sub.classes_attended} / {sub.classes_held ?? (sub as any).classes_conducted} classes
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-slate-400 italic text-[11px] font-medium bg-slate-800/80 px-2 py-1 rounded border border-slate-700/60">
-                                Attendance Not Entered
-                              </span>
-                            )}
-                          </td>
-                          <td className="p-4">
-                            {isApproved ? (
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold inline-flex items-center gap-1">
-                                <Check className="w-3 h-3 text-emerald-400" />
-                                Approved
-                              </span>
-                            ) : isRejected ? (
-                              <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold inline-flex items-center gap-1">
-                                <X className="w-3 h-3 text-rose-400" />
-                                Rejected
-                              </span>
-                            ) : isCorrectionRequired ? (
-                              <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[10px] font-bold inline-flex items-center gap-1">
-                                <RotateCcw className="w-3 h-3 text-purple-400" />
-                                Correction Required
-                              </span>
-                            ) : isEntered ? (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold inline-flex items-center gap-1">
-                                <Clock className="w-3 h-3 text-amber-400" />
-                                Awaiting Approval
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold inline-flex items-center gap-1">
-                                <Clock className="w-3 h-3 text-slate-400" />
-                                Waiting for Attendance
-                              </span>
-                            )}
-                          </td>
-                          <td className="p-4">
-                            {isEditing ? (
-                              <input
-                                type="text"
-                                placeholder="Remarks..."
-                                value={editSubjectRemarks}
-                                onChange={(e) => setEditSubjectRemarks(e.target.value)}
-                                className="w-full px-2 py-1 rounded bg-slate-900 border border-indigo-500 text-slate-100 text-xs"
-                              />
-                            ) : (
-                              <span className="text-slate-400 italic">
-                                {sub.approval_remarks || sub.rejection_remarks || sub.remarks || '—'}
-                              </span>
-                            )}
-                          </td>
-                          <td className="p-4 text-right">
-                            {isEditing ? (
-                              <div className="flex items-center justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => handleSaveSubjectAttendance(sub)}
-                                  className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm"
-                                  title="Save Attendance"
-                                >
-                                  <Save className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingSubjectId(null)}
-                                  className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
-                                  title="Cancel"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="flex items-center justify-end gap-1.5">
-                                {isAssignedTeacher ? (
-                                  <>
-                                    {!sub.is_locked ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingSubjectId(sub.id);
-                                          setEditClassesHeld(sub.classes_held !== undefined ? String(sub.classes_held) : ((sub as any).classes_conducted !== undefined ? String((sub as any).classes_conducted) : ''));
-                                          setEditClassesAttended(sub.classes_attended !== undefined ? String(sub.classes_attended) : '');
-                                          setEditSubjectRemarks(sub.remarks || '');
-                                        }}
-                                        className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-indigo-600 transition"
-                                        title="Enter / Edit Attendance"
-                                      >
-                                        <Edit2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    ) : (
-                                      <span className="p-1.5 text-slate-500" title="Attendance locked after approval">
-                                        <Lock className="w-3.5 h-3.5" />
-                                      </span>
-                                    )}
-
-                                    {/* Individual Teacher Approval Button (Section 35.2) */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenSubjectDecision(sub, 'APPROVE')}
-                                      disabled={!isEntered || isApproved}
-                                      title={
-                                        !isEntered
-                                          ? 'Approval blocked: Enter and save valid attendance first.'
-                                          : isApproved
-                                          ? 'Attendance already approved by subject teacher.'
-                                          : 'Approve Attendance for this Subject'
-                                      }
-                                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                                        isEntered && !isApproved
-                                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
-                                          : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-                                      }`}
-                                    >
-                                      <Check className="w-3 h-3" />
-                                      Approve
-                                    </button>
-
-                                    {/* Reject Button */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenSubjectDecision(sub, 'REJECT')}
-                                      title="Reject attendance for this subject"
-                                      className="p-1.5 rounded-lg text-rose-300 bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/50 transition"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-
-                                    {/* Request Correction Button */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenSubjectDecision(sub, 'CORRECTION_REQUIRED')}
-                                      title="Request attendance correction"
-                                      className="p-1.5 rounded-lg text-purple-300 bg-purple-950/40 hover:bg-purple-900/60 border border-purple-800/50 transition"
-                                    >
-                                      <RotateCcw className="w-3.5 h-3.5" />
-                                    </button>
-                                  </>
-                                ) : (
-                                  <span className="text-[10px] text-slate-500 italic">
-                                    Assigned to {sub.faculty_name}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
+          {/* Section 1B: Completed Subject Approvals (Grouped by Subject) */}
+          <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-100">Completed Subject Approvals (Grouped by Subject)</h3>
+              </div>
+              <span className="text-[11px] text-emerald-300 font-mono font-bold">
+                {completedSubjectTasks.length} completed
+              </span>
             </div>
+
+            {renderGroupedSubjectTaskSection(
+              completedGroupedBySubject,
+              'completed',
+              'No completed subject approvals yet.'
+            )}
+          </div>
+
+          {/* Section 1C: My Approval History (Grouped by Subject) */}
+          <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-indigo-400" />
+                <h3 className="text-sm font-bold text-slate-100">My Subject Approval History (Grouped by Subject)</h3>
+              </div>
+              <span className="text-[11px] text-slate-400 font-mono">
+                {filteredTeacherDecisions.length} recorded decision{filteredTeacherDecisions.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            {historyGroupedBySubject.length === 0 ? (
+              <div className="p-8 text-center text-slate-500 text-xs">
+                No approval history recorded yet for your account.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-800">
+                {historyGroupedBySubject.map((grp) => (
+                  <div key={`hist-${grp.subjectName}-${grp.semester ?? 'all'}`}>
+                    <div className="px-4 py-2.5 bg-slate-900/90 border-b border-slate-800/80 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <History className="w-3.5 h-3.5 text-indigo-400" />
+                        <span className="text-xs font-bold text-slate-100">{grp.subjectName}</span>
+                        {grp.semester && (
+                          <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-blue-300">
+                            Sem {grp.semester}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {grp.items.length} record{grp.items.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-900/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
+                          <tr>
+                            <th className="p-4">Student</th>
+                            <th className="p-4">Subject</th>
+                            <th className="p-4">Decision</th>
+                            <th className="p-4">Attendance Recorded</th>
+                            <th className="p-4">Remarks</th>
+                            <th className="p-4 text-right">Decided At</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800">
+                          {grp.items.map((dec) => {
+                            const parentReq = findParentRequest(dec.request_id);
+                            const student = students.find((st) => st.id === parentReq?.student_id);
+                            const isApprove = dec.decision === 'APPROVE';
+                            const isReject = dec.decision === 'REJECT';
+
+                            return (
+                              <tr key={dec.id} className="hover:bg-slate-800/30 transition">
+                                <td className="p-4">
+                                  <p className="font-bold text-slate-200">
+                                    {student?.full_name || parentReq?.student?.full_name || 'Student'}
+                                  </p>
+                                  <p className="font-mono text-slate-400 text-[11px]">
+                                    {student?.student_id || parentReq?.request_code || dec.request_id}
+                                  </p>
+                                </td>
+                                <td className="p-4 font-semibold text-slate-200">{dec.subject_name}</td>
+                                <td className="p-4">
+                                  {isApprove ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
+                                      Approved
+                                    </span>
+                                  ) : isReject ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">
+                                      Rejected
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[10px] font-bold">
+                                      Correction Required
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-4 font-mono text-slate-300">
+                                  {typeof dec.attendance_percentage === 'number' ? `${dec.attendance_percentage}%` : '—'}
+                                  {typeof dec.classes_attended === 'number' && typeof dec.classes_held === 'number' && (
+                                    <span className="block text-[10px] text-slate-500">
+                                      {dec.classes_attended} / {dec.classes_held} classes
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-4 text-slate-400 italic">{dec.remarks || '—'}</td>
+                                <td className="p-4 text-right font-mono text-slate-400 text-[11px]">
+                                  {new Date(dec.decided_at).toLocaleString()}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Section 2: Calculated Student Overall Standing */}
@@ -1070,6 +1582,8 @@ export const FacultyDashboard: React.FC = () => {
           onClose={() => setRejectingRequest(null)}
           title="Reject Academic Verification"
           stageName="Faculty Academic Review"
+          departmentName={rejectingRequest.department}
+          departmentQr={departmentQr}
           isClearanceAuthority={false}
           onSubmit={handleRejectAcademic}
         />
@@ -1082,6 +1596,7 @@ export const FacultyDashboard: React.FC = () => {
           onClose={() => setReviewingPayment(null)}
           submission={reviewingPayment}
           facultyId={user.id}
+          reviewerLabel="Department Attendance Payment Review"
           onSuccess={loadData}
           onSubmit={api.verifyPaymentEvidence}
         />
@@ -1126,10 +1641,69 @@ export const FacultyDashboard: React.FC = () => {
               </p>
             </div>
 
+            {decisionType === 'REJECT' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1">
+                    Rejection Reason *
+                  </label>
+                  <select
+                    value={subjectRejectionCategory}
+                    onChange={(e) => setSubjectRejectionCategory(e.target.value as RejectionCategoryType | '')}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-rose-500"
+                  >
+                    <option value="" disabled>
+                      -- Select Rejection Reason --
+                    </option>
+                    {REJECTION_REASON_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {subjectRejectionCategory === 'attendance_shortage' && (() => {
+                  const activeCommonImg = commonQr && commonQr.is_active && commonQr.qr_image_url?.trim() ? commonQr.qr_image_url : '';
+                  const effectiveImg = activeCommonImg || departmentQr?.qr_image_url || '';
+                  const amt = departmentQr ? (departmentQr.payment_amount ?? departmentQr.default_amount ?? 0) : 0;
+                  const ready = Boolean(departmentQr && departmentQr.is_active && effectiveImg.trim() && amt > 0);
+                  return (
+                    <div
+                      className={`p-3 rounded-xl border text-xs ${
+                        ready
+                          ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
+                          : 'bg-rose-950/30 border-rose-500/40 text-rose-200'
+                      }`}
+                    >
+                      <p className="font-bold flex items-center gap-1.5">
+                        <Building2 className="w-3.5 h-3.5" />
+                        {departmentQr?.department_name || user.department} Payment Workflow
+                      </p>
+                      {ready ? (
+                        <p className="text-[11px] mt-1">
+                          Uses institutional QR ({activeCommonImg ? commonQr!.upi_id : departmentQr?.upi_id}) for configured fine of{' '}
+                          <strong>₹ {Number(amt).toFixed(2)}</strong>.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] mt-1">
+                          Ensure HOD uploaded the common payment QR (or Admin uploaded a department QR) and Admin set a positive fine amount for this department.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 {decisionType === 'APPROVE'
                   ? 'Remarks (Optional)'
+                  : decisionType === 'REJECT'
+                  ? subjectRejectionCategory === 'other'
+                    ? 'Explanation * (Mandatory for "Other")'
+                    : 'Additional Remarks (Optional)'
                   : 'Explanation / Instructions (Mandatory)'}
               </label>
               <textarea
@@ -1140,7 +1714,9 @@ export const FacultyDashboard: React.FC = () => {
                   decisionType === 'APPROVE'
                     ? 'e.g. Verified against lecture log.'
                     : decisionType === 'REJECT'
-                    ? 'e.g. Student attendance discrepancy observed.'
+                    ? subjectRejectionCategory === 'other'
+                      ? 'Enter mandatory explanation for rejection...'
+                      : 'Optional notes for student...'
                     : 'e.g. Please re-verify lab attendance records for week 4.'
                 }
                 className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"

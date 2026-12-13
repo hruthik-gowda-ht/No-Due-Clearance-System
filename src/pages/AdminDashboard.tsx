@@ -7,14 +7,22 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../services/api';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
+import { PasswordRequirements, PasswordInput } from '../components/PasswordRequirements';
+import { TeacherSubjectAssignmentsEditor } from '../components/TeacherSubjectAssignmentsEditor';
 import {
   UserProfile,
   PaymentQrConfig,
   AuditLog,
+  AuditCategoryType,
+  AUDIT_ACTIVITY_CATEGORIES,
+  getAuditActivityCategory,
+  formatAuditActionLabel,
   SystemSetting,
   Department,
   UserRole,
   NoDueRequest,
+  TeacherSubjectInput,
 } from '../types/database';
 import {
   ShieldAlert,
@@ -42,6 +50,13 @@ import {
   Database,
   Trash2,
   RefreshCw,
+  KeyRound,
+  Lock,
+  Upload,
+  CreditCard,
+  Eye,
+  Filter,
+  Calendar,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -50,9 +65,18 @@ export const AdminDashboard: React.FC = () => {
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [paymentQrs, setPaymentQrs] = useState<PaymentQrConfig[]>([]);
+  const [commonQr, setCommonQr] = useState<PaymentQrConfig | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditRoleFilter, setAuditRoleFilter] = useState<string>('all');
+  const [auditCategoryFilter, setAuditCategoryFilter] = useState<string>('all');
+  const [auditDeptFilter, setAuditDeptFilter] = useState<string>('all');
+  const [auditDateFrom, setAuditDateFrom] = useState<string>('');
+  const [auditDateTo, setAuditDateTo] = useState<string>('');
+  const [inspectingAuditLog, setInspectingAuditLog] = useState<AuditLog | null>(null);
   const [requests, setRequests] = useState<NoDueRequest[]>([]);
   const [threshold, setThreshold] = useState<number>(85);
+  const [condonationAllowed, setCondonationAllowed] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(true);
   const [dbError, setDbError] = useState<string | null>(null);
 
@@ -70,7 +94,7 @@ export const AdminDashboard: React.FC = () => {
   const [editDeptId, setEditDeptId] = useState('');
   const [editDesignation, setEditDesignation] = useState('');
   const [editResponsibilities, setEditResponsibilities] = useState<string[]>([]);
-  const [editSubjects, setEditSubjects] = useState('');
+  const [editSubjectAssignments, setEditSubjectAssignments] = useState<TeacherSubjectInput[]>([]);
   const [editSemester, setEditSemester] = useState<number>(5);
 
   // Department state
@@ -93,6 +117,8 @@ export const AdminDashboard: React.FC = () => {
   const [staffRole, setStaffRole] = useState<UserRole>('faculty');
   const [staffDesignation, setStaffDesignation] = useState('');
   const [staffDeptId, setStaffDeptId] = useState('');
+  const [staffSubjectAssignments, setStaffSubjectAssignments] = useState<TeacherSubjectInput[]>([]);
+  const [staffSemesterInput, setStaffSemesterInput] = useState<number>(5);
   const [staffPassword, setStaffPassword] = useState('');
   const [isProvisioningStaff, setIsProvisioningStaff] = useState(false);
 
@@ -101,6 +127,17 @@ export const AdminDashboard: React.FC = () => {
 
   // Notification
   const [notificationMsg, setNotificationMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Admin Password Reset Modal state
+  const [resettingUser, setResettingUser] = useState<UserProfile | null>(null);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [resetRequireChange, setResetRequireChange] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+
+  const staffPasswordEval = evaluatePasswordPolicy(staffPassword);
+  const resetPasswordEval = evaluatePasswordPolicy(resetNewPassword);
 
   useEffect(() => {
     loadData();
@@ -114,6 +151,7 @@ export const AdminDashboard: React.FC = () => {
       setProfiles(data.profiles || []);
       setDepartments(data.departments || []);
       setPaymentQrs(data.paymentQrs || []);
+      setCommonQr((data as any).commonQr || null);
       setAuditLogs(data.auditLogs || []);
       setRequests((data as any).requests || []);
 
@@ -125,8 +163,12 @@ export const AdminDashboard: React.FC = () => {
         setProvFacultyId(facs[0].id);
       }
 
-      const thresh = await api.getAttendanceThreshold();
+      const [thresh, condonation] = await Promise.all([
+        api.getAttendanceThreshold(),
+        api.getCondonationRule(),
+      ]);
       setThreshold(thresh);
+      setCondonationAllowed(condonation);
     } catch (err: any) {
       console.error('Failed to load admin data:', err);
       setDbError(err.message || 'Database unavailable. Failed to fetch institutional records.');
@@ -238,12 +280,18 @@ export const AdminDashboard: React.FC = () => {
       setNotificationMsg({ type: 'error', text: 'Staff name and email are required.' });
       return;
     }
-    if (!staffPassword || staffPassword.length < 6) {
-      setNotificationMsg({ type: 'error', text: 'Please specify an initial temporary password (at least 6 characters) for this staff account.' });
+    if (!staffPasswordEval.isValid) {
+      setNotificationMsg({
+        type: 'error',
+        text: staffPasswordEval.errorMessage || 'Initial staff password does not satisfy security requirements.',
+      });
       return;
     }
     try {
       setIsProvisioningStaff(true);
+      const parsedSubjects = Array.from(
+        new Set(staffSubjectAssignments.map((a) => a.subject_name.trim()).filter(Boolean))
+      );
       await api.provisionStaff(
         {
           fullName: staffName.trim(),
@@ -252,12 +300,16 @@ export const AdminDashboard: React.FC = () => {
           departmentId: staffDeptId || undefined,
           designation: staffDesignation.trim() || undefined,
           password: staffPassword,
+          subjects: staffRole === 'faculty' ? parsedSubjects : undefined,
+          semester: staffRole === 'faculty' ? (staffSubjectAssignments[0]?.semester || staffSemesterInput) : undefined,
+          subjectAssignments: staffRole === 'faculty' ? staffSubjectAssignments : undefined,
         },
         user.id
       );
       setStaffName('');
       setStaffEmail('');
       setStaffDesignation('');
+      setStaffSubjectAssignments([]);
       setStaffPassword('');
       setNotificationMsg({
         type: 'success',
@@ -268,6 +320,45 @@ export const AdminDashboard: React.FC = () => {
       setNotificationMsg({ type: 'error', text: err.message || 'Failed to provision staff account.' });
     } finally {
       setIsProvisioningStaff(false);
+    }
+  };
+
+  const handleResetUserPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !resettingUser) return;
+    setResetError(null);
+
+    if (!resetPasswordEval.isValid) {
+      setResetError(resetPasswordEval.errorMessage || 'Password does not satisfy security requirements.');
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setResetError('Passwords do not match. Please re-enter.');
+      return;
+    }
+
+    try {
+      setIsResettingPassword(true);
+      await api.resetUserPassword({
+        targetUserId: resettingUser.id,
+        newPassword: resetNewPassword,
+        performedByAdminId: user.id,
+        requirePasswordChange: resetRequireChange,
+      });
+      const targetName = resettingUser.full_name;
+      setResettingUser(null);
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setResetRequireChange(false);
+      setNotificationMsg({
+        type: 'success',
+        text: `Password reset successfully for ${targetName}.`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setResetError(err.message || 'Failed to reset user password.');
+    } finally {
+      setIsResettingPassword(false);
     }
   };
 
@@ -316,30 +407,57 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  const openEditStaffResp = (staff: UserProfile) => {
+  const openEditStaffResp = async (staff: UserProfile) => {
     setEditingStaffResp(staff);
     setEditDeptId(staff.department_id || '');
     setEditDesignation(staff.designation || '');
     setEditResponsibilities(staff.responsibilities || []);
-    setEditSubjects(staff.subjects ? staff.subjects.join(', ') : '');
     setEditSemester(staff.semester || 5);
+    try {
+      const assigned = await api.getTeacherAssignedSubjects(staff.id);
+      if (assigned.length > 0) {
+        setEditSubjectAssignments(
+          assigned.map((a) => ({
+            subject_id: a.subject_id,
+            subject_code: a.subject_code,
+            subject_name: a.subject_name,
+            semester: a.semester,
+            academic_year: a.academic_year,
+          }))
+        );
+      } else if (staff.subject_assignments && staff.subject_assignments.length > 0) {
+        setEditSubjectAssignments(staff.subject_assignments);
+      } else if (staff.subjects && staff.subjects.length > 0) {
+        setEditSubjectAssignments(
+          staff.subjects.map((sub) => ({
+            subject_name: sub,
+            semester: staff.semester || 5,
+            academic_year: staff.academic_year || '2026-2027',
+          }))
+        );
+      } else {
+        setEditSubjectAssignments([]);
+      }
+    } catch {
+      setEditSubjectAssignments(staff.subject_assignments || []);
+    }
   };
 
   const handleSaveStaffResponsibilities = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !editingStaffResp) return;
     try {
-      const subjectList = editSubjects
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
+      const subjectList = Array.from(
+        new Set(editSubjectAssignments.map((a) => a.subject_name.trim()).filter(Boolean))
+      );
       await api.updateStaffResponsibilities({
         staffId: editingStaffResp.id,
         departmentId: editDeptId,
         designation: editDesignation,
         responsibilities: editResponsibilities,
         subjects: subjectList,
-        semester: editingStaffResp.role === 'faculty' ? editSemester : undefined,
+        semester: editingStaffResp.role === 'faculty' ? (editSubjectAssignments[0]?.semester || editSemester) : undefined,
+        subjectAssignments: editingStaffResp.role === 'faculty' ? editSubjectAssignments : undefined,
         adminId: user.id,
       });
       setNotificationMsg({
@@ -381,10 +499,85 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const handleToggleCondonation = async () => {
+    if (!user) return;
+    try {
+      const next = !condonationAllowed;
+      await api.updateCondonationRule(next, user.id);
+      setCondonationAllowed(next);
+      setNotificationMsg({
+        type: 'success',
+        text: next
+          ? 'Institutional attendance condonation rule enabled: faculty may explicitly approve eligible condoned requests after verified fine payment.'
+          : 'Institutional attendance condonation rule disabled: payment alone cannot bypass the minimum attendance threshold.',
+      });
+      await loadData();
+    } catch (err: any) {
+      setNotificationMsg({ type: 'error', text: err.message || 'Failed to update condonation rule.' });
+    }
+  };
+
+  const handleQrImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingQr) return;
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml'];
+    if (!validTypes.includes(file.type)) {
+      setNotificationMsg({ type: 'error', text: 'Please upload a valid QR image (PNG, JPEG, WebP, or SVG).' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setNotificationMsg({ type: 'error', text: 'QR image file must be 5MB or smaller.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setEditingQr((prev) => (prev ? { ...prev, qr_image_url: reader.result as string } : prev));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleToggleQrActive = async (qr: PaymentQrConfig) => {
+    if (!user) return;
+    try {
+      await api.togglePaymentQrActive(qr.id, !qr.is_active, user.id);
+      setNotificationMsg({
+        type: 'success',
+        text: `Payment option "${qr.department_name || qr.title}" is now ${!qr.is_active ? 'ENABLED' : 'DISABLED'}.`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setNotificationMsg({ type: 'error', text: err.message || 'Failed to toggle QR status.' });
+    }
+  };
+
   const handleSaveQr = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !editingQr || !editingQr.authority || !editingQr.title || !editingQr.upi_id) {
       setNotificationMsg({ type: 'error', text: 'Please fill in all required QR fields.' });
+      return;
+    }
+    if ((editingQr.authority === 'department' || editingQr.authority === 'academic') && !editingQr.department_id) {
+      setNotificationMsg({ type: 'error', text: 'Please select an institutional department.' });
+      return;
+    }
+    const rawAmount = editingQr.payment_amount ?? editingQr.default_amount;
+    if (
+      (editingQr.authority === 'department' || editingQr.authority === 'academic') &&
+      (rawAmount === undefined || Number(rawAmount) <= 0)
+    ) {
+      setNotificationMsg({ type: 'error', text: 'Please configure a positive payment amount for this department.' });
+      return;
+    }
+    const hasCommonActiveQr = Boolean(commonQr && commonQr.is_active && commonQr.qr_image_url?.trim());
+    if (
+      editingQr.is_active !== false &&
+      (!editingQr.qr_image_url || !editingQr.qr_image_url.trim()) &&
+      !hasCommonActiveQr
+    ) {
+      setNotificationMsg({
+        type: 'error',
+        text: 'Please upload a QR code image (or wait for HOD to configure the active Common Institutional Payment QR).',
+      });
       return;
     }
 
@@ -393,9 +586,13 @@ export const AdminDashboard: React.FC = () => {
         {
           id: editingQr.id,
           authority: editingQr.authority,
+          department_id: editingQr.department_id,
+          department_name: editingQr.department_name,
           title: editingQr.title,
           upi_id: editingQr.upi_id,
           account_details: editingQr.account_details || '',
+          qr_image_url: editingQr.qr_image_url || '',
+          payment_amount: rawAmount !== undefined && rawAmount !== null ? Number(rawAmount) : undefined,
           instructions: editingQr.instructions || '',
           is_active: editingQr.is_active ?? true,
         },
@@ -403,7 +600,7 @@ export const AdminDashboard: React.FC = () => {
       );
 
       setEditingQr(null);
-      setNotificationMsg({ type: 'success', text: 'Payment QR configuration saved successfully.' });
+      setNotificationMsg({ type: 'success', text: 'Department / Authority Payment QR configuration saved successfully.' });
       await loadData();
     } catch (err: any) {
       setNotificationMsg({ type: 'error', text: err.message || 'Failed to save QR configuration.' });
@@ -421,16 +618,18 @@ export const AdminDashboard: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 animate-in fade-in">
       {/* Admin Header */}
-      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/80 shadow-2xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/70 shadow-2xl relative overflow-hidden">
+        <div className="absolute top-0 left-8 right-8 h-px bg-gradient-to-r from-transparent via-rose-400/50 to-transparent pointer-events-none" />
+        <div className="absolute -top-16 right-0 w-96 h-96 bg-rose-600/12 rounded-full blur-3xl pointer-events-none" />
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-rose-600 to-amber-600 flex items-center justify-center text-white text-2xl font-black shadow-lg shadow-rose-500/20 border border-rose-400/30 flex-shrink-0">
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-rose-600 via-orange-600 to-amber-600 flex items-center justify-center text-white text-2xl font-black shadow-xl shadow-rose-500/25 border border-white/20 flex-shrink-0">
               <ShieldAlert className="w-8 h-8" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-black text-slate-100">{user.full_name}</h1>
-                <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold uppercase">
+                <h1 className="text-2xl font-black text-white tracking-tight">{user.full_name}</h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-bold uppercase">
                   System Administrator
                 </span>
               </div>
@@ -713,15 +912,32 @@ export const AdminDashboard: React.FC = () => {
                         </div>
                       </div>
 
-                      {staff.role === 'faculty' && staff.subjects && staff.subjects.length > 0 && (
-                        <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-xs">
-                          <span className="text-slate-400 font-semibold">Coursework Scope:</span>{' '}
-                          <span className="text-slate-200">{staff.subjects.join(', ')}</span>
-                          {staff.semester && (
-                            <span className="text-slate-400 ml-2">(Semester {staff.semester})</span>
-                          )}
-                        </div>
-                      )}
+                      {staff.role === 'faculty' &&
+                        ((staff.subject_assignments && staff.subject_assignments.length > 0) ||
+                          (staff.subjects && staff.subjects.length > 0)) && (
+                          <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-xs">
+                            <span className="text-slate-400 font-semibold block mb-1.5">Coursework Scope:</span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {staff.subject_assignments && staff.subject_assignments.length > 0
+                                ? staff.subject_assignments.map((sa, idx) => (
+                                    <span
+                                      key={`${sa.subject_name}-${sa.semester}-${idx}`}
+                                      className="px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-[11px]"
+                                    >
+                                      {sa.subject_name} (Sem {sa.semester})
+                                    </span>
+                                  ))
+                                : staff.subjects!.map((s, idx) => (
+                                    <span
+                                      key={`${s}-${idx}`}
+                                      className="px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-[11px]"
+                                    >
+                                      {s}{staff.semester ? ` (Sem ${staff.semester})` : ''}
+                                    </span>
+                                  ))}
+                            </div>
+                          </div>
+                        )}
 
                       {staff.responsibilities && staff.responsibilities.length > 0 && (
                         <div className="space-y-1 text-xs">
@@ -958,6 +1174,26 @@ export const AdminDashboard: React.FC = () => {
                             {p.designation && (
                               <p className="text-[10px] text-slate-400 mt-0.5">{p.designation}</p>
                             )}
+                            {p.role === 'faculty' &&
+                              ((p.subject_assignments && p.subject_assignments.length > 0) ||
+                                (p.subjects && p.subjects.length > 0)) && (
+                                <div className="flex flex-wrap gap-1 mt-1.5">
+                                  {(p.subject_assignments && p.subject_assignments.length > 0
+                                    ? p.subject_assignments
+                                    : (p.subjects || []).map((s) => ({
+                                        subject_name: s,
+                                        semester: p.semester || 5,
+                                      }))
+                                  ).map((sa, idx) => (
+                                    <span
+                                      key={`${sa.subject_name}-${sa.semester}-${idx}`}
+                                      className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-[10px]"
+                                    >
+                                      {sa.subject_name} (Sem {sa.semester})
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                           </td>
                           <td className="p-4 text-slate-300">{p.department}</td>
                           <td className="p-4 font-mono text-slate-300">
@@ -1025,6 +1261,24 @@ export const AdminDashboard: React.FC = () => {
                                     <span>Scope</span>
                                   </button>
                                 </>
+                              )}
+
+                              {p.is_active && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setResettingUser(p);
+                                    setResetNewPassword('');
+                                    setResetConfirmPassword('');
+                                    setResetRequireChange(false);
+                                    setResetError(null);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 hover:border-amber-500/40 text-[11px] font-semibold transition flex items-center gap-1"
+                                  title="Reset account password"
+                                >
+                                  <KeyRound className="w-3 h-3" />
+                                  <span>Reset Password</span>
+                                </button>
                               )}
 
                               {p.id !== user.id && (
@@ -1534,29 +1788,48 @@ export const AdminDashboard: React.FC = () => {
                 </select>
               </div>
 
+              {staffRole === 'faculty' && (
+                <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-2">
+                  <span className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                    Subject Assignments (Multiple Subjects &amp; Semesters Supported)
+                  </span>
+                  <TeacherSubjectAssignmentsEditor
+                    assignments={staffSubjectAssignments}
+                    onChange={(next) => {
+                      setStaffSubjectAssignments(next);
+                      if (next[0]?.semester) setStaffSemesterInput(next[0].semester);
+                    }}
+                    departmentIdOrName={staffDeptId}
+                    defaultSemester={staffSemesterInput}
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-                  Initial Temporary Password <span className="text-rose-400">*</span>
+                  Initial Password <span className="text-rose-400">*</span>
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
+                  id="admin-provision-staff-password"
                   required
-                  minLength={6}
-                  placeholder="Set secure initial password (min 6 characters)"
+                  placeholder="Min 12 characters with A-Z, a-z, 0-9, !@#$%^&*"
                   value={staffPassword}
-                  onChange={(e) => setStaffPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-rose-500 font-mono"
+                  onChange={setStaffPassword}
+                  autoComplete="new-password"
+                  leadingIcon={<Lock className="w-4 h-4" />}
+                  className="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-rose-500 font-mono"
                 />
-                <p className="text-[10px] text-slate-500 mt-1">
-                  Staff member will be prompted to change this temporary password upon first login.
+                <PasswordRequirements password={staffPassword} idPrefix="admin-staff" />
+                <p className="text-[10px] text-slate-500 mt-1.5">
+                  New staff accounts must meet the institutional password security policy.
                 </p>
               </div>
 
               <div className="flex justify-end pt-3 border-t border-slate-800">
                 <button
                   type="submit"
-                  disabled={isProvisioningStaff}
-                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-lg shadow-indigo-900/30 transition disabled:opacity-50"
+                  disabled={isProvisioningStaff || !staffPasswordEval.isValid}
+                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-lg shadow-indigo-900/30 transition disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isProvisioningStaff ? 'Provisioning...' : 'Provision Staff Account'}
                 </button>
@@ -1623,6 +1896,30 @@ export const AdminDashboard: React.FC = () => {
                   Save & Recalculate Student Records
                 </button>
               </div>
+            </div>
+
+            {/* Institutional Attendance Condonation Rule */}
+            <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h4 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-400" />
+                  Institutional Attendance Shortage Condonation Rule
+                </h4>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  When disabled (recommended default), verified attendance fine payments do <strong>not</strong> bypass the {threshold}% eligibility threshold. Enable only if institutional condonation permits faculty approval after verified payment.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleCondonation}
+                className={`px-4 py-2 rounded-xl text-xs font-bold border transition flex-shrink-0 ${
+                  condonationAllowed
+                    ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-600/30'
+                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                }`}
+              >
+                {condonationAllowed ? 'Condonation Enabled' : 'Condonation Disabled (Strict)'}
+              </button>
             </div>
           </div>
 
@@ -1722,126 +2019,338 @@ export const AdminDashboard: React.FC = () => {
       {/* Tab 3: Payment QR Configuration (Section 12) */}
       {activeTab === 'qrs' && (
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
+          {/* Read-Only Common Institutional Payment QR Managed by HOD */}
+          <div className="glass-panel rounded-3xl p-5 sm:p-6 border border-emerald-500/30 bg-emerald-950/10 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <QrCode className="w-5 h-5 text-emerald-400" />
+                  <h3 className="text-base font-bold text-slate-100">
+                    Institutional Common Payment QR (Managed by HOD — Read-Only View)
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Only the authorized Head of Department can upload or update the common institutional UPI QR code. Admin can monitor its configuration and audit trail here.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuditCategoryFilter('qr_management');
+                  setActiveTab('audits');
+                }}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 transition flex items-center gap-1.5 self-start sm:self-auto"
+              >
+                <Activity className="w-3.5 h-3.5 text-purple-400" />
+                View QR Audit History
+              </button>
+            </div>
+
+            {commonQr ? (
+              <div className="flex flex-col md:flex-row md:items-center gap-5 p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
+                <div className="p-2.5 bg-white rounded-xl flex-shrink-0 self-start">
+                  {commonQr.qr_image_url ? (
+                    <img
+                      src={commonQr.qr_image_url}
+                      alt="HOD Common Institutional QR"
+                      className="w-28 h-28 object-contain"
+                    />
+                  ) : (
+                    <div className="w-28 h-28 flex items-center justify-center text-slate-400 text-[10px]">
+                      No Image
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-1.5 text-xs flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-100 text-sm">{commonQr.title}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        commonQr.is_active
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                      }`}
+                    >
+                      {commonQr.is_active ? 'ACTIVE INSTITUTIONAL QR' : 'DISABLED BY HOD'}
+                    </span>
+                  </div>
+                  <p className="font-mono text-blue-300">UPI ID: {commonQr.upi_id}</p>
+                  <p className="text-slate-300">{commonQr.instructions}</p>
+                  <p className="text-[11px] text-slate-400 pt-1">
+                    Last updated by HOD: <strong className="text-slate-200">{commonQr.updated_by_name || 'HOD'}</strong> •{' '}
+                    <span className="font-mono">{new Date(commonQr.updated_at).toLocaleString()}</span>
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-slate-900/80 border border-dashed border-slate-700 text-xs text-slate-400 flex items-center gap-3">
+                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                <span>The Head of Department has not uploaded a common institutional UPI QR code yet.</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-lg font-bold text-slate-100">Payment QR Configurations</h3>
+              <h3 className="text-lg font-bold text-slate-100">Department &amp; Authority Payment Configurations</h3>
               <p className="text-xs text-slate-400">
-                Section 12: Separate active QR configurations for Library, Accounts, and Laboratory
+                Configure required payment amounts, instructions, and enable/disable options per department or clearance desk.
               </p>
             </div>
             <button
               type="button"
               onClick={() =>
                 setEditingQr({
-                  authority: 'library',
-                  title: 'New QR Configuration',
+                  authority: 'department',
+                  department_id: departments[0]?.id || '',
+                  department_name: departments[0]?.name || '',
+                  title: '',
                   upi_id: '',
                   account_details: '',
+                  qr_image_url: '',
+                  payment_amount: undefined,
                   instructions: '',
                   is_active: true,
                 })
               }
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md transition flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md transition flex items-center gap-1.5 self-start sm:self-auto"
             >
               <Plus className="w-4 h-4" />
-              Add Payment QR
+              Add Department / Desk QR
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {paymentQrs.map((qr) => (
-              <div
-                key={qr.id}
-                className="glass-card rounded-2xl p-5 border border-slate-700/80 flex flex-col justify-between space-y-4"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-bold uppercase text-slate-300">
-                      {qr.authority}
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold ${
-                        qr.is_active ? 'text-emerald-400' : 'text-slate-500'
+            {paymentQrs.map((qr) => {
+              const configuredAmt = qr.payment_amount ?? qr.default_amount;
+              return (
+                <div
+                  key={qr.id}
+                  className={`glass-card rounded-2xl p-5 border flex flex-col justify-between space-y-4 ${
+                    qr.is_active ? 'border-slate-700/80' : 'border-slate-800/70 opacity-75'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span className="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-bold uppercase text-slate-200 truncate">
+                        {qr.department_name || qr.authority}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold flex-shrink-0 ${
+                          qr.is_active ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {qr.is_active ? 'ENABLED' : 'DISABLED'}
+                      </span>
+                    </div>
+                    <h4 className="text-sm font-bold text-slate-100 mb-1">{qr.title}</h4>
+                    <p className="font-mono text-xs text-blue-400 truncate mb-1">{qr.upi_id}</p>
+                    <p className="font-mono text-xs font-bold text-emerald-400 mb-2">
+                      {configuredAmt && configuredAmt > 0
+                        ? `Configured Amount: ₹ ${Number(configuredAmt).toFixed(2)}`
+                        : 'Amount: Set at rejection / unconfigured'}
+                    </p>
+                    <p className="text-[11px] text-slate-400 line-clamp-2">{qr.instructions}</p>
+                  </div>
+
+                  <div className="flex items-center justify-center p-2 bg-white rounded-xl shadow-inner min-h-[120px]">
+                    {qr.qr_image_url ? (
+                      <img src={qr.qr_image_url} alt="QR Preview" className="w-28 h-28 object-contain" />
+                    ) : (
+                      <div className="text-center text-slate-500 p-3">
+                        <QrCode className="w-8 h-8 mx-auto mb-1 text-slate-400" />
+                        <span className="text-[10px] font-semibold block">No QR Image Uploaded</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleQrActive(qr)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                        qr.is_active
+                          ? 'bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border-rose-700/50'
+                          : 'bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-300 border-emerald-700/50'
                       }`}
                     >
-                      {qr.is_active ? 'ACTIVE' : 'INACTIVE'}
-                    </span>
+                      {qr.is_active ? 'Disable' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingQr(qr)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition flex items-center gap-1"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" /> Edit Configuration
+                    </button>
                   </div>
-                  <h4 className="text-sm font-bold text-slate-100 mb-1">{qr.title}</h4>
-                  <p className="font-mono text-xs text-blue-400 truncate mb-2">{qr.upi_id}</p>
-                  <p className="text-[11px] text-slate-400 line-clamp-2">{qr.instructions}</p>
                 </div>
-
-                <div className="flex items-center justify-center p-2 bg-white rounded-xl shadow-inner">
-                  <img src={qr.qr_image_url} alt="QR Preview" className="w-28 h-28 object-contain" />
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setEditingQr(qr)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition flex items-center gap-1"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" /> Edit Configuration
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Edit QR Modal */}
           {editingQr && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-              <div className="w-full max-w-lg glass-panel rounded-2xl border border-slate-700 p-6 shadow-2xl">
+              <div className="w-full max-w-lg glass-panel rounded-2xl border border-slate-700 p-6 shadow-2xl overflow-y-auto max-h-[92vh]">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-700 mb-4">
-                  <h3 className="text-base font-bold text-slate-100">Configure Payment QR</h3>
+                  <h3 className="text-base font-bold text-slate-100">Configure Department / Desk Payment QR</h3>
                   <button onClick={() => setEditingQr(null)} className="text-slate-400 hover:text-white">
                     ✕
                   </button>
                 </div>
 
                 <form onSubmit={handleSaveQr} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Clearance Authority
-                    </label>
-                    <select
-                      value={editingQr.authority}
-                      onChange={(e) =>
-                        setEditingQr({ ...editingQr, authority: e.target.value as any })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs"
-                    >
-                      <option value="library">Central Library</option>
-                      <option value="accounts">Accounts & Finance</option>
-                      <option value="lab">Laboratories</option>
-                    </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Payment Scope / Authority *
+                      </label>
+                      <select
+                        value={editingQr.authority}
+                        onChange={(e) => {
+                          const auth = e.target.value as any;
+                          setEditingQr({
+                            ...editingQr,
+                            authority: auth,
+                            department_id:
+                              auth === 'department' || auth === 'academic'
+                                ? editingQr.department_id || departments[0]?.id || ''
+                                : editingQr.department_id,
+                            department_name:
+                              auth === 'department' || auth === 'academic'
+                                ? editingQr.department_name || departments[0]?.name || ''
+                                : '',
+                          });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs"
+                      >
+                        <option value="department">Academic Department (Attendance Shortage)</option>
+                        <option value="library">Central Library</option>
+                        <option value="accounts">Accounts &amp; Finance</option>
+                        <option value="lab">Laboratories</option>
+                      </select>
+                    </div>
+
+                    {(editingQr.authority === 'department' ||
+                      editingQr.authority === 'academic' ||
+                      editingQr.authority === 'lab') && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">
+                          Department {editingQr.authority === 'lab' ? '(Optional)' : '*'}
+                        </label>
+                        <select
+                          value={editingQr.department_id || ''}
+                          onChange={(e) => {
+                            const dept = departments.find((d) => d.id === e.target.value);
+                            setEditingQr({
+                              ...editingQr,
+                              department_id: e.target.value,
+                              department_name: dept?.name || '',
+                            });
+                          }}
+                          required={editingQr.authority === 'department' || editingQr.authority === 'academic'}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs"
+                        >
+                          <option value="">
+                            {editingQr.authority === 'lab' ? 'All Departments (General Lab)' : '-- Select Department --'}
+                          </option>
+                          {departments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.code} — {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Desk Title
+                      Desk / Department Payment Title *
                     </label>
                     <input
                       type="text"
                       required
                       value={editingQr.title || ''}
                       onChange={(e) => setEditingQr({ ...editingQr, title: e.target.value })}
+                      placeholder="e.g. CSE Department Attendance Fine Collection"
                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs"
                     />
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        UPI Address / VPA *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editingQr.upi_id || ''}
+                        onChange={(e) => setEditingQr({ ...editingQr, upi_id: e.target.value })}
+                        placeholder="e.g. cit.cse@upi"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Configured Payment Amount (₹ INR) {(editingQr.authority === 'department' || editingQr.authority === 'academic') ? '*' : '(Optional)'}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required={editingQr.authority === 'department' || editingQr.authority === 'academic'}
+                        value={editingQr.payment_amount ?? editingQr.default_amount ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value === '' ? undefined : Number(e.target.value);
+                          setEditingQr({ ...editingQr, payment_amount: v, default_amount: v });
+                        }}
+                        placeholder="Enter payment amount"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Upload Department QR Code Image */}
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      UPI Address / VPA
+                      Upload Department UPI QR Code Image *
                     </label>
-                    <input
-                      type="text"
-                      required
-                      value={editingQr.upi_id || ''}
-                      onChange={(e) => setEditingQr({ ...editingQr, upi_id: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono"
-                    />
+                    <div className="flex items-center gap-4 p-3 rounded-xl bg-slate-900 border border-slate-700">
+                      <div className="w-16 h-16 bg-white rounded-lg flex items-center justify-center overflow-hidden flex-shrink-0">
+                        {editingQr.qr_image_url ? (
+                          <img
+                            src={editingQr.qr_image_url}
+                            alt="Uploaded QR Preview"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <QrCode className="w-7 h-7 text-slate-400" />
+                        )}
+                      </div>
+                      <div className="flex-1 space-y-2">
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer border border-slate-600 transition">
+                          <Upload className="w-3.5 h-3.5 text-blue-400" />
+                          <span>Choose QR Image File</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                            onChange={handleQrImageFileUpload}
+                            className="hidden"
+                          />
+                        </label>
+                        <input
+                          type="text"
+                          value={editingQr.qr_image_url || ''}
+                          onChange={(e) => setEditingQr({ ...editingQr, qr_image_url: e.target.value })}
+                          placeholder="Uploaded image data or QR image path..."
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 text-[11px] font-mono"
+                        />
+                      </div>
+                    </div>
                   </div>
 
                   <div>
@@ -1864,6 +2373,7 @@ export const AdminDashboard: React.FC = () => {
                       rows={2}
                       value={editingQr.instructions || ''}
                       onChange={(e) => setEditingQr({ ...editingQr, instructions: e.target.value })}
+                      placeholder="Scan department QR, mention your USN in UPI remark, and upload screenshot with UTR number..."
                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs"
                     />
                   </div>
@@ -1876,7 +2386,7 @@ export const AdminDashboard: React.FC = () => {
                         onChange={(e) => setEditingQr({ ...editingQr, is_active: e.target.checked })}
                         className="rounded bg-slate-900 border-slate-700 text-rose-500"
                       />
-                      <span>Set as Active Configuration</span>
+                      <span>Enable Department Payment Option</span>
                     </label>
                   </div>
 
@@ -1902,59 +2412,345 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 4: System Audit Trail (Section 16) */}
-      {activeTab === 'audits' && (
-        <div className="space-y-6">
-          <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 text-xs text-slate-300 flex items-start gap-3">
-            <Activity className="w-5 h-5 text-purple-400 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-slate-100">Permanent System Audit Trail</p>
-              <p className="mt-0.5 leading-relaxed text-slate-400">
-                Rule 2.12: Preserves all critical events including clearance decisions, payment uploads, faculty verifications, attendance adjustments, and HOD final clearances.
-              </p>
-            </div>
-          </div>
+      {/* Tab 4: Complete System Activity & Account Creation Audit Logs */}
+      {activeTab === 'audits' && (() => {
+        const filteredLogs = auditLogs.filter((log) => {
+          const cat = log.activity_category || getAuditActivityCategory(log.action);
+          if (auditRoleFilter !== 'all' && log.user_role?.toLowerCase() !== auditRoleFilter.toLowerCase()) {
+            return false;
+          }
+          if (auditCategoryFilter !== 'all' && cat !== auditCategoryFilter) {
+            return false;
+          }
+          if (auditDeptFilter !== 'all') {
+            const logDept = (log.department || log.new_state?.department || '').toLowerCase();
+            if (!logDept || logDept !== auditDeptFilter.toLowerCase()) {
+              return false;
+            }
+          }
+          if (auditDateFrom) {
+            const logTime = new Date(log.created_at).getTime();
+            const fromTime = new Date(`${auditDateFrom}T00:00:00`).getTime();
+            if (!isNaN(fromTime) && logTime < fromTime) return false;
+          }
+          if (auditDateTo) {
+            const logTime = new Date(log.created_at).getTime();
+            const toTime = new Date(`${auditDateTo}T23:59:59.999`).getTime();
+            if (!isNaN(toTime) && logTime > toTime) return false;
+          }
+          if (auditSearch.trim()) {
+            const q = auditSearch.trim().toLowerCase();
+            const nameMatch = (log.user_name || log.new_state?.full_name || '').toLowerCase().includes(q);
+            const idMatch = (
+              log.user_identifier ||
+              log.new_state?.identifier ||
+              log.new_state?.student_id ||
+              log.new_state?.staff_id ||
+              ''
+            )
+              .toLowerCase()
+              .includes(q);
+            const actionMatch = (log.action_label || formatAuditActionLabel(log.action) || log.action).toLowerCase().includes(q);
+            const summaryMatch = (log.summary || '').toLowerCase().includes(q);
+            if (!nameMatch && !idMatch && !actionMatch && !summaryMatch) return false;
+          }
+          return true;
+        });
 
-          <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs font-mono">
-                <thead className="bg-slate-900/80 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
-                  <tr>
-                    <th className="p-4">Timestamp</th>
-                    <th className="p-4">Actor</th>
-                    <th className="p-4">Role</th>
-                    <th className="p-4">Action</th>
-                    <th className="p-4">Entity</th>
-                    <th className="p-4">State Payload</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800 text-[11px]">
-                  {auditLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-slate-800/30 transition">
-                      <td className="p-4 text-slate-400">
-                        {new Date(log.created_at).toLocaleString()}
-                      </td>
-                      <td className="p-4 font-bold text-slate-200">
-                        {log.user_name || 'System / RPC'}
-                      </td>
-                      <td className="p-4">
-                        <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-bold uppercase text-slate-300">
-                          {log.user_role}
-                        </span>
-                      </td>
-                      <td className="p-4 font-bold text-blue-400">{log.action}</td>
-                      <td className="p-4 text-slate-300">{log.entity_type}</td>
-                      <td className="p-4 text-slate-400 max-w-xs truncate">
-                        {JSON.stringify(log.new_state || log.previous_state || {})}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        const uniqueDepts = Array.from(
+          new Set([
+            ...departments.map((d) => d.name),
+            ...auditLogs.map((l) => l.department || l.new_state?.department).filter(Boolean),
+          ])
+        ).sort();
+
+        return (
+          <div className="space-y-6">
+            <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 text-xs text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Activity className="w-5 h-5 text-purple-400 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-slate-100">Immutable Activity &amp; Account Creation Audit Trail</p>
+                  <p className="mt-0.5 leading-relaxed text-slate-400">
+                    Append-only institutional ledger recording genuine backend events newest first: account creation, logins, failed logins, logouts, password resets, staff verification, attendance, rejections, payments, HOD QR updates, reassignments, and HOD final clearances.
+                  </p>
+                </div>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 font-mono text-[11px] font-bold text-purple-300 flex-shrink-0">
+                {filteredLogs.length} / {auditLogs.length} Records
+              </span>
             </div>
+
+            {/* Search & Multi-Facet Filter Controls */}
+            <div className="glass-panel rounded-2xl p-4 border border-slate-800 space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Search user name, USN, or staff ID..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+
+                <div>
+                  <select
+                    value={auditRoleFilter}
+                    onChange={(e) => setAuditRoleFilter(e.target.value)}
+                    aria-label="Filter by role"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="all">All Roles</option>
+                    <option value="student">Student</option>
+                    <option value="faculty">Faculty</option>
+                    <option value="library_staff">Library Staff</option>
+                    <option value="accounts_staff">Accounts Staff</option>
+                    <option value="lab_staff">Lab Staff</option>
+                    <option value="hod">HOD</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </div>
+
+                <div>
+                  <select
+                    value={auditCategoryFilter}
+                    onChange={(e) => setAuditCategoryFilter(e.target.value)}
+                    aria-label="Filter by activity type"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="all">All Activity Types</option>
+                    {AUDIT_ACTIVITY_CATEGORIES.map((cat) => (
+                      <option key={cat.value} value={cat.value}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <select
+                    value={auditDeptFilter}
+                    onChange={(e) => setAuditDeptFilter(e.target.value)}
+                    aria-label="Filter by department"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="all">All Departments</option>
+                    {uniqueDepts.map((deptName) => (
+                      <option key={deptName} value={deptName}>
+                        {deptName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <span className="text-slate-400 flex items-center gap-1 font-semibold">
+                    <Calendar className="w-3.5 h-3.5 text-purple-400" /> Date Range:
+                  </span>
+                  <input
+                    type="date"
+                    value={auditDateFrom}
+                    onChange={(e) => setAuditDateFrom(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-xs"
+                  />
+                  <span className="text-slate-500">to</span>
+                  <input
+                    type="date"
+                    value={auditDateTo}
+                    onChange={(e) => setAuditDateTo(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-xs"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuditSearch('');
+                    setAuditRoleFilter('all');
+                    setAuditCategoryFilter('all');
+                    setAuditDeptFilter('all');
+                    setAuditDateFrom('');
+                    setAuditDateTo('');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1 transition"
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  Reset Filters
+                </button>
+              </div>
+            </div>
+
+            <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-900/80 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
+                    <tr>
+                      <th className="p-4">User</th>
+                      <th className="p-4">Activity</th>
+                      <th className="p-4">Date &amp; Time</th>
+                      <th className="p-4">Role</th>
+                      <th className="p-4 text-right">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {filteredLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-slate-500">
+                          No recorded audit activity logs match the active search/filter criteria.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredLogs.map((log) => {
+                        const label = log.action_label || formatAuditActionLabel(log.action);
+                        const cat = log.activity_category || getAuditActivityCategory(log.action);
+                        const isFailure = cat === 'failed_login' || cat === 'rejection';
+                        return (
+                          <tr key={log.id} className="hover:bg-slate-800/30 transition">
+                            <td className="p-4">
+                              <p className="font-bold text-slate-200">
+                                {log.user_name || log.new_state?.full_name || 'System'}
+                              </p>
+                              <p className="font-mono text-[11px] text-slate-400">
+                                {log.user_identifier || log.new_state?.identifier || log.entity_id}
+                              </p>
+                              {log.department && (
+                                <p className="text-[10px] text-slate-500">{log.department}</p>
+                              )}
+                            </td>
+                            <td className="p-4">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border mb-1 ${
+                                  isFailure
+                                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                    : cat === 'account_creation'
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                                }`}
+                              >
+                                {label}
+                              </span>
+                              <p className="text-[11px] text-slate-300 line-clamp-1">
+                                {log.summary || `${log.action} on ${log.entity_type}`}
+                              </p>
+                            </td>
+                            <td className="p-4 font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                              {new Date(log.created_at).toLocaleString()}
+                            </td>
+                            <td className="p-4">
+                              <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-bold uppercase text-slate-300">
+                                {log.user_role}
+                              </span>
+                            </td>
+                            <td className="p-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setInspectingAuditLog(log)}
+                                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-purple-600/30 hover:border-purple-500/50 border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 transition"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-purple-400" />
+                                Inspect
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Detailed Audit Log Inspector Modal */}
+            {inspectingAuditLog && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+                <div className="w-full max-w-2xl glass-panel rounded-2xl border border-slate-700 p-6 shadow-2xl overflow-y-auto max-h-[90vh] space-y-4">
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-700">
+                    <div>
+                      <h3 className="text-base font-bold text-slate-100">
+                        {inspectingAuditLog.action_label || formatAuditActionLabel(inspectingAuditLog.action)}
+                      </h3>
+                      <p className="text-[11px] font-mono text-slate-400">
+                        Audit ID: {inspectingAuditLog.id} • Code: {inspectingAuditLog.action}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setInspectingAuditLog(null)}
+                      className="text-slate-400 hover:text-white text-sm font-bold"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
+                      <span className="text-[10px] uppercase font-bold text-slate-500 block">Actor</span>
+                      <p className="font-bold text-slate-100">{inspectingAuditLog.user_name || 'System Process'}</p>
+                      <p className="font-mono text-blue-300 text-[11px]">
+                        USN / Staff ID: {inspectingAuditLog.user_identifier || inspectingAuditLog.new_state?.identifier || 'N/A'}
+                      </p>
+                      <p className="text-slate-400">Role: {inspectingAuditLog.user_role}</p>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
+                      <span className="text-[10px] uppercase font-bold text-slate-500 block">Timestamp &amp; Scope</span>
+                      <p className="font-mono text-slate-200">{new Date(inspectingAuditLog.created_at).toLocaleString()}</p>
+                      <p className="text-slate-400">
+                        Department: <span className="text-slate-200">{inspectingAuditLog.department || 'Institutional / N/A'}</span>
+                      </p>
+                      <p className="text-slate-400">
+                        Entity: <span className="font-mono text-slate-300">{inspectingAuditLog.entity_type} ({inspectingAuditLog.entity_id})</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {(inspectingAuditLog.activity_category === 'account_creation' || inspectingAuditLog.new_state?.created_by_mode) && (
+                    <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/30 text-xs space-y-1.5">
+                      <span className="text-[10px] uppercase font-bold text-emerald-400 block">Account Creation Details</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-300">
+                        <p>Full Name: <strong>{inspectingAuditLog.new_state?.full_name || inspectingAuditLog.user_name}</strong></p>
+                        <p>USN / Staff ID: <strong className="font-mono">{inspectingAuditLog.new_state?.identifier || inspectingAuditLog.user_identifier}</strong></p>
+                        <p>Account Role: <strong className="uppercase">{inspectingAuditLog.new_state?.role || inspectingAuditLog.user_role}</strong></p>
+                        <p>Department: <strong>{inspectingAuditLog.new_state?.department || inspectingAuditLog.department || 'Institutional'}</strong></p>
+                        <p>Created By: <strong>{inspectingAuditLog.new_state?.created_by_mode || 'Authorized Process'}</strong></p>
+                        <p>Verification Status: <strong>{inspectingAuditLog.new_state?.verification_status || 'VERIFIED'}</strong></p>
+                        <p>Activation Status: <strong>{inspectingAuditLog.new_state?.is_active !== false ? 'Active' : 'Inactive'}</strong></p>
+                        <p>Created At: <strong className="font-mono">{new Date(inspectingAuditLog.new_state?.created_at || inspectingAuditLog.created_at).toLocaleString()}</strong></p>
+                      </div>
+                    </div>
+                  )}
+
+                  {inspectingAuditLog.summary && (
+                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">Summary</span>
+                      {inspectingAuditLog.summary}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] font-mono">
+                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">Previous State</span>
+                      <pre className="whitespace-pre-wrap break-all text-slate-400">
+                        {JSON.stringify(inspectingAuditLog.previous_state ?? null, null, 2)}
+                      </pre>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">Recorded State / Event Data</span>
+                      <pre className="whitespace-pre-wrap break-all text-emerald-300">
+                        {JSON.stringify(inspectingAuditLog.new_state ?? null, null, 2)}
+                      </pre>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Staff Verification Rejection Modal (Section 28.E) */}
       {rejectingStaff && (
@@ -2063,35 +2859,20 @@ export const AdminDashboard: React.FC = () => {
               </div>
 
               {editingStaffResp.role === 'faculty' && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Semester Handled
-                    </label>
-                    <select
-                      value={editSemester}
-                      onChange={(e) => setEditSemester(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
-                    >
-                      {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
-                        <option key={s} value={s}>
-                          Semester {s}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Subjects Taught (comma-separated)
-                    </label>
-                    <input
-                      type="text"
-                      value={editSubjects}
-                      onChange={(e) => setEditSubjects(e.target.value)}
-                      placeholder="e.g. CS501, CS502"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
+                <div className="p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-2">
+                  <span className="block text-xs font-semibold text-slate-300">
+                    Manage Assigned Subjects &amp; Semesters
+                  </span>
+                  <TeacherSubjectAssignmentsEditor
+                    assignments={editSubjectAssignments}
+                    onChange={(next) => {
+                      setEditSubjectAssignments(next);
+                      if (next[0]?.semester) setEditSemester(next[0].semester);
+                    }}
+                    departmentIdOrName={editDeptId || editingStaffResp.department_id || editingStaffResp.department}
+                    academicYear={editingStaffResp.academic_year || '2026-2027'}
+                    defaultSemester={editSemester}
+                  />
                 </div>
               )}
 
@@ -2148,6 +2929,103 @@ export const AdminDashboard: React.FC = () => {
                   className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md"
                 >
                   Save Authorized Responsibilities
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Password Reset Modal */}
+      {resettingUser && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="glass-panel max-w-lg w-full rounded-3xl p-6 border border-amber-500/40 shadow-2xl space-y-4 my-8 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">Reset User Password</h3>
+                  <p className="text-[11px] text-slate-400">
+                    {resettingUser.full_name} ({resettingUser.student_id || resettingUser.staff_id || resettingUser.email})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResettingUser(null)}
+                className="text-slate-400 hover:text-white text-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            {resetError && (
+              <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                <span>{resetError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleResetUserPassword} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider">
+                  New Password <span className="text-amber-400">*</span>
+                </label>
+                <PasswordInput
+                  id="admin-reset-new-password"
+                  required
+                  value={resetNewPassword}
+                  onChange={setResetNewPassword}
+                  placeholder="Min 12 characters with A-Z, a-z, 0-9, !@#$%^&*"
+                  autoComplete="new-password"
+                  leadingIcon={<Lock className="w-4 h-4" />}
+                  className="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500 font-mono"
+                />
+                <PasswordRequirements password={resetNewPassword} idPrefix="admin-reset" />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider">
+                  Confirm New Password <span className="text-amber-400">*</span>
+                </label>
+                <PasswordInput
+                  id="admin-reset-confirm-password"
+                  required
+                  value={resetConfirmPassword}
+                  onChange={setResetConfirmPassword}
+                  placeholder="Re-enter new password"
+                  autoComplete="new-password"
+                  leadingIcon={<Lock className="w-4 h-4" />}
+                  className="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-amber-500 font-mono"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={resetRequireChange}
+                  onChange={(e) => setResetRequireChange(e.target.checked)}
+                  className="rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-0"
+                />
+                <span>Require user to set a new password on next login</span>
+              </label>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setResettingUser(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isResettingPassword || !resetPasswordEval.isValid}
+                  className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 text-xs font-bold shadow-md transition"
+                >
+                  {isResettingPassword ? 'Resetting...' : 'Reset Password'}
                 </button>
               </div>
             </form>
