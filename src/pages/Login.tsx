@@ -83,7 +83,6 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
       else if (user.role === 'lab_staff') navigate('/clearance/lab', { replace: true });
       else if (user.role === 'hod') navigate('/hod', { replace: true });
       else if (user.role === 'admin') navigate('/admin', { replace: true });
-      else navigate('/', { replace: true });
     }
   }, [user, navigate]);
 
@@ -137,11 +136,17 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
   const staffRegPasswordEval = evaluatePasswordPolicy(staffRegPassword);
 
   useEffect(() => {
-    const depts = Engine.getDepartments().filter((d) => d.is_active);
-    setDepartments(depts);
-    if (depts.length > 0) {
-      if (!regDepartmentId) setRegDepartmentId(depts[0].id);
-      if (!staffRegDeptId) setStaffRegDeptId(depts[0].id);
+    try {
+      const rawDepts = Engine.getDepartments();
+      const depts = Array.isArray(rawDepts) ? rawDepts.filter((d) => d && d.is_active) : [];
+      setDepartments(depts);
+      if (depts.length > 0) {
+        if (!regDepartmentId) setRegDepartmentId(depts[0].id);
+        if (!staffRegDeptId) setStaffRegDeptId(depts[0].id);
+      }
+    } catch (err) {
+      console.warn('Failed to load departments on login screen:', err);
+      setDepartments([]);
     }
   }, []);
 

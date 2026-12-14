@@ -35,23 +35,55 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const CURRENT_USER_SESSION_KEY = 'cit_auth_active_user_id';
 
+const VALID_ROLES: UserRole[] = [
+  'student',
+  'faculty',
+  'library_staff',
+  'accounts_staff',
+  'lab_staff',
+  'hod',
+  'admin',
+];
+
+function readStoredSessionUser(): UserProfile | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const savedUserId = localStorage.getItem(CURRENT_USER_SESSION_KEY);
+    if (!savedUserId) return null;
+    const profile = Engine.getProfileById(savedUserId);
+    if (profile && profile.is_active && VALID_ROLES.includes(profile.role)) {
+      return profile;
+    }
+    localStorage.removeItem(CURRENT_USER_SESSION_KEY);
+  } catch (err) {
+    console.warn('Failed to restore stored auth session cleanly:', err);
+  }
+  return null;
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [user, setUser] = useState<UserProfile | null>(() => readStoredSessionUser());
+  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Check saved session
-    const savedUserId = localStorage.getItem(CURRENT_USER_SESSION_KEY);
-    if (savedUserId) {
-      const profile = Engine.getProfileById(savedUserId);
-      if (profile && profile.is_active) {
-        setUser(profile);
-      } else {
-        localStorage.removeItem(CURRENT_USER_SESSION_KEY);
+    try {
+      const savedUserId = typeof localStorage !== 'undefined' ? localStorage.getItem(CURRENT_USER_SESSION_KEY) : null;
+      if (savedUserId) {
+        const profile = Engine.getProfileById(savedUserId);
+        if (profile && profile.is_active && VALID_ROLES.includes(profile.role)) {
+          setUser((prev) => (prev?.id === profile.id ? prev : profile));
+        } else if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(CURRENT_USER_SESSION_KEY);
+          setUser(null);
+        }
       }
+    } catch (err) {
+      console.warn('Session verification warning:', err);
+      setUser(null);
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
   }, []);
 
   const registerStudent = async (params: {

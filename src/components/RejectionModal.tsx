@@ -222,8 +222,12 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
             <select
               value={category}
               onChange={(e) => {
+                const nextCategory = e.target.value as RejectionCategoryType | '';
                 setError(null);
-                setCategory(e.target.value as RejectionCategoryType | '');
+                setCategory(nextCategory);
+                if (nextCategory !== 'other') {
+                  setExplanation('');
+                }
               }}
               required
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-rose-500 transition"
@@ -239,8 +243,8 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
             </select>
           </div>
 
-          {/* 2. Conditional Mandatory Explanation Field when "Other" is Selected */}
-          {isOther ? (
+          {/* 2. Conditional Mandatory Explanation Field ONLY when "Other" is Selected */}
+          {isOther && (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-rose-300 mb-1.5 flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5" />
@@ -253,24 +257,6 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
                 onChange={(e) => setExplanation(e.target.value)}
                 placeholder="Enter a detailed explanation for this rejection..."
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-rose-500/60 text-slate-100 text-sm focus:outline-none focus:border-rose-400 transition"
-              />
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5" />
-                Additional Remarks (Optional)
-              </label>
-              <textarea
-                rows={2}
-                value={explanation}
-                onChange={(e) => setExplanation(e.target.value)}
-                placeholder={
-                  isAttendanceShortage
-                    ? 'Optional notes regarding attendance shortage & fine settlement...'
-                    : 'Optional notes for the student (e.g., pending assignment details)...'
-                }
-                className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-slate-500 transition"
               />
             </div>
           )}
@@ -413,8 +399,13 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || (isAttendanceShortage && !attendanceQrReady)}
-              className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 rounded-xl shadow-lg shadow-rose-900/30 disabled:opacity-50 transition"
+              disabled={
+                isSubmitting ||
+                !category ||
+                (isOther && !explanation.trim()) ||
+                (isAttendanceShortage && !attendanceQrReady)
+              }
+              className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 rounded-xl shadow-lg shadow-rose-900/30 disabled:opacity-50 disabled:cursor-not-allowed transition"
             >
               {isSubmitting ? 'Submitting...' : 'Confirm Rejection'}
             </button>

@@ -75,11 +75,13 @@ export const FacultyDashboard: React.FC = () => {
   const [rejectingRequest, setRejectingRequest] = useState<NoDueRequest | null>(null);
   const [reviewingPayment, setReviewingPayment] = useState<PaymentSubmission | null>(null);
 
-  // Section 35: Subject Decision Modal state
+  // Section 35: Subject Decision Modal state (Reject / Correction only — Approve is immediate)
   const [decisionModalSub, setDecisionModalSub] = useState<SubjectAttendanceRecord | null>(null);
-  const [decisionType, setDecisionType] = useState<'APPROVE' | 'REJECT' | 'CORRECTION_REQUIRED'>('APPROVE');
+  const [decisionType, setDecisionType] = useState<'REJECT' | 'CORRECTION_REQUIRED'>('REJECT');
   const [subjectRejectionCategory, setSubjectRejectionCategory] = useState<RejectionCategoryType | ''>('');
   const [decisionRemarks, setDecisionRemarks] = useState('');
+  const [decisionModalError, setDecisionModalError] = useState<string | null>(null);
+  const [processingSubjectId, setProcessingSubjectId] = useState<string | null>(null);
 
   // Inline subject attendance edit state
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
@@ -245,37 +247,78 @@ export const FacultyDashboard: React.FC = () => {
     }
   };
 
+  const handleDirectApproveSubject = async (sub: SubjectAttendanceRecord) => {
+    if (!user) return;
+    try {
+      setNotificationMsg(null);
+      setProcessingSubjectId(sub.id);
+      const savedCountsCheck = validateSubjectClassCounts(
+        sub.classes_held ?? (sub as any).classes_conducted,
+        sub.classes_attended
+      );
+      if (sub.status !== 'ENTERED' || sub.attendance_percentage === null || !savedCountsCheck.valid) {
+        throw new Error('Approval blocked: Enter and save valid attendance first.');
+      }
+
+      await api.approveSubjectAttendance(sub.id, user.id);
+      setNotificationMsg({
+        type: 'success',
+        text: `Subject ${sub.subject_name} marked as Approved (Completed).`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setNotificationMsg({ type: 'error', text: err.message || 'Failed to approve subject.' });
+    } finally {
+      setProcessingSubjectId(null);
+    }
+  };
+
   const handleOpenSubjectDecision = (
     sub: SubjectAttendanceRecord,
-    type: 'APPROVE' | 'REJECT' | 'CORRECTION_REQUIRED'
+    type: 'REJECT' | 'CORRECTION_REQUIRED'
   ) => {
     setDecisionModalSub(sub);
     setDecisionType(type);
     setSubjectRejectionCategory('');
     setDecisionRemarks('');
+    setDecisionModalError(null);
   };
 
   const handleConfirmSubjectDecision = async () => {
     if (!user || !decisionModalSub) return;
     try {
       setNotificationMsg(null);
+      setDecisionModalError(null);
       if (decisionType === 'REJECT') {
         if (!subjectRejectionCategory) {
-          throw new Error('Please select a rejection reason (No Assignment, Attendance Shortage, or Other).');
+          const msg = 'Please select a rejection reason (No Assignment, Attendance Shortage, or Other).';
+          setDecisionModalError(msg);
+          throw new Error(msg);
         }
         if (subjectRejectionCategory === 'other' && !decisionRemarks.trim()) {
-          throw new Error('Explanation is mandatory when "Other" rejection reason is selected.');
+          const msg = 'Explanation is mandatory when "Other" rejection reason is selected.';
+          setDecisionModalError(msg);
+          throw new Error(msg);
         }
       }
       if (decisionType === 'CORRECTION_REQUIRED' && !decisionRemarks.trim()) {
-        throw new Error('Please provide instructions for the required correction.');
+        const msg = 'Please provide instructions for the required correction.';
+        setDecisionModalError(msg);
+        throw new Error(msg);
       }
+
+      const remarksPayload =
+        decisionType === 'REJECT'
+          ? subjectRejectionCategory === 'other'
+            ? decisionRemarks.trim()
+            : undefined
+          : decisionRemarks.trim() || undefined;
 
       await api.processSubjectTeacherDecision({
         subjectRecordId: decisionModalSub.id,
         facultyId: user.id,
         decision: decisionType,
-        remarks: decisionRemarks.trim() || undefined,
+        remarks: remarksPayload,
         rejectionCategory: decisionType === 'REJECT' ? (subjectRejectionCategory as RejectionCategoryType) : undefined,
       });
 
@@ -283,16 +326,14 @@ export const FacultyDashboard: React.FC = () => {
       setNotificationMsg({
         type: 'success',
         text: `Subject ${decisionModalSub.subject_name} marked as ${
-          decisionType === 'APPROVE'
-            ? 'Approved'
-            : decisionType === 'REJECT'
-            ? 'Rejected'
-            : 'Correction Required'
+          decisionType === 'REJECT' ? 'Rejected' : 'Correction Required'
         }.`,
       });
       await loadData();
     } catch (err: any) {
-      setNotificationMsg({ type: 'error', text: err.message || 'Operation failed.' });
+      const msg = err.message || 'Operation failed.';
+      setDecisionModalError(msg);
+      setNotificationMsg({ type: 'error', text: msg });
     }
   };
 
@@ -694,29 +735,29 @@ export const FacultyDashboard: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={() => handleOpenSubjectDecision(sub, 'APPROVE')}
-                      disabled={!isEntered || isApproved}
+                      onClick={() => handleDirectApproveSubject(sub)}
+                      disabled={!isEntered || isApproved || processingSubjectId === sub.id}
                       title={
                         !isEntered
                           ? 'Approval blocked: Enter and save valid attendance first.'
                           : isApproved
                           ? 'Attendance already approved by subject teacher.'
-                          : 'Approve Attendance for this Subject'
+                          : 'Approve attendance directly for this subject'
                       }
                       className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                        isEntered && !isApproved
+                        isEntered && !isApproved && processingSubjectId !== sub.id
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
                           : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
                       }`}
                     >
                       <Check className="w-3 h-3" />
-                      Approve
+                      {processingSubjectId === sub.id ? 'Approving...' : 'Approve'}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => handleOpenSubjectDecision(sub, 'REJECT')}
-                      disabled={!isEntered || isApproved}
+                      disabled={!isEntered || isApproved || processingSubjectId === sub.id}
                       title={
                         !isEntered
                           ? 'Rejection blocked: Enter and save valid attendance first.'
@@ -725,7 +766,7 @@ export const FacultyDashboard: React.FC = () => {
                           : 'Reject attendance for this subject'
                       }
                       className={`p-1.5 rounded-lg border transition ${
-                        isEntered && !isApproved
+                        isEntered && !isApproved && processingSubjectId !== sub.id
                           ? 'text-rose-300 bg-rose-950/40 hover:bg-rose-900/60 border-rose-800/50'
                           : 'bg-slate-800 text-slate-500 cursor-not-allowed border-slate-700'
                       }`}
@@ -736,7 +777,7 @@ export const FacultyDashboard: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleOpenSubjectDecision(sub, 'CORRECTION_REQUIRED')}
-                      disabled={!isEntered || isApproved}
+                      disabled={!isEntered || isApproved || processingSubjectId === sub.id}
                       title={
                         !isEntered
                           ? 'Correction blocked: Enter and save valid attendance first.'
@@ -804,22 +845,6 @@ export const FacultyDashboard: React.FC = () => {
                   ))}
                 </div>
               )}
-            </div>
-          </div>
-
-          {/* Configured Threshold Indicator (Section 7.2) */}
-          <div className="flex items-center gap-4 p-4 rounded-2xl bg-slate-950/75 border border-slate-700/70 shadow-inner backdrop-blur-md">
-            <div className="text-right">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Required Attendance Threshold
-              </span>
-              <span className="text-2xl font-black text-indigo-400 font-mono">
-                {threshold}%
-              </span>
-            </div>
-            <div className="h-10 w-[1px] bg-slate-700"></div>
-            <div className="text-xs text-slate-400 max-w-[140px] leading-tight">
-              Rule 7.2: Academic approvals strictly blocked below {threshold}%.
             </div>
           </div>
         </div>
@@ -1142,32 +1167,39 @@ export const FacultyDashboard: React.FC = () => {
                                 Attendance
                               </button>
 
-                              {req.faculty_status?.toUpperCase() !== 'APPROVED' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleApproveAcademic(req)}
-                                  disabled={!canApproveAcademic}
-                                  title={approveTitle}
-                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                                    canApproveAcademic
-                                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
-                                      : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-                                  }`}
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  Approve
-                                </button>
-                              )}
+                              {req.faculty_status?.toUpperCase() === 'APPROVED' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                                  <Lock className="w-3 h-3" />
+                                  Approved / Completed
+                                </span>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApproveAcademic(req)}
+                                    disabled={!canApproveAcademic}
+                                    title={approveTitle}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                                      canApproveAcademic
+                                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
+                                        : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                                    }`}
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    Approve
+                                  </button>
 
-                              {req.faculty_status?.toUpperCase() !== 'REJECTED' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleStartReject(req)}
-                                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/50 transition flex items-center gap-1"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                  Reject
-                                </button>
+                                  {req.faculty_status?.toUpperCase() !== 'REJECTED' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartReject(req)}
+                                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/50 transition flex items-center gap-1"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                      Reject
+                                    </button>
+                                  )}
+                                </>
                               )}
                             </div>
                           </td>
@@ -1602,28 +1634,36 @@ export const FacultyDashboard: React.FC = () => {
         />
       )}
 
-      {/* Section 35: Individual Subject Decision Modal */}
-      {decisionModalSub && (
+      {/* Section 35: Individual Subject Reject / Correction Modal (Normal approval processes directly without rejection fields) */}
+      {decisionModalSub && (decisionType === 'REJECT' || decisionType === 'CORRECTION_REQUIRED') && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
           <div className="glass-panel w-full max-w-md rounded-3xl p-6 border border-slate-700 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
-                {decisionType === 'APPROVE' && <CheckCircle2 className="w-5 h-5 text-emerald-400" />}
-                {decisionType === 'REJECT' && <XCircle className="w-5 h-5 text-rose-400" />}
-                {decisionType === 'CORRECTION_REQUIRED' && <RotateCcw className="w-5 h-5 text-purple-400" />}
+                {decisionType === 'REJECT' ? (
+                  <XCircle className="w-5 h-5 text-rose-400" />
+                ) : (
+                  <RotateCcw className="w-5 h-5 text-purple-400" />
+                )}
                 <h3 className="font-bold text-slate-100 text-sm">
-                  {decisionType === 'APPROVE' && 'Approve Subject Attendance'}
-                  {decisionType === 'REJECT' && 'Reject Subject Attendance'}
-                  {decisionType === 'CORRECTION_REQUIRED' && 'Request Attendance Correction'}
+                  {decisionType === 'REJECT' ? 'Reject Subject Attendance' : 'Request Attendance Correction'}
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setDecisionModalSub(null)}
                 className="text-slate-400 hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {decisionModalError && (
+              <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-400" />
+                <span>{decisionModalError}</span>
+              </div>
+            )}
 
             <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1 text-xs">
               <p className="text-slate-400">
@@ -1649,7 +1689,14 @@ export const FacultyDashboard: React.FC = () => {
                   </label>
                   <select
                     value={subjectRejectionCategory}
-                    onChange={(e) => setSubjectRejectionCategory(e.target.value as RejectionCategoryType | '')}
+                    onChange={(e) => {
+                      const val = e.target.value as RejectionCategoryType | '';
+                      setSubjectRejectionCategory(val);
+                      setDecisionModalError(null);
+                      if (val !== 'other') {
+                        setDecisionRemarks('');
+                      }
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-rose-500"
                   >
                     <option value="" disabled>
@@ -1662,6 +1709,24 @@ export const FacultyDashboard: React.FC = () => {
                     ))}
                   </select>
                 </div>
+
+                {subjectRejectionCategory === 'other' && (
+                  <div>
+                    <label className="block text-xs font-bold text-rose-300 mb-1">
+                      Explanation * (Mandatory for "Other")
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={decisionRemarks}
+                      onChange={(e) => {
+                        setDecisionRemarks(e.target.value);
+                        setDecisionModalError(null);
+                      }}
+                      placeholder="Enter mandatory explanation for rejection..."
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-rose-500/60 text-slate-100 text-xs focus:outline-none focus:border-rose-400"
+                    />
+                  </div>
+                )}
 
                 {subjectRejectionCategory === 'attendance_shortage' && (() => {
                   const activeCommonImg = commonQr && commonQr.is_active && commonQr.qr_image_url?.trim() ? commonQr.qr_image_url : '';
@@ -1696,32 +1761,23 @@ export const FacultyDashboard: React.FC = () => {
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1">
-                {decisionType === 'APPROVE'
-                  ? 'Remarks (Optional)'
-                  : decisionType === 'REJECT'
-                  ? subjectRejectionCategory === 'other'
-                    ? 'Explanation * (Mandatory for "Other")'
-                    : 'Additional Remarks (Optional)'
-                  : 'Explanation / Instructions (Mandatory)'}
-              </label>
-              <textarea
-                rows={3}
-                value={decisionRemarks}
-                onChange={(e) => setDecisionRemarks(e.target.value)}
-                placeholder={
-                  decisionType === 'APPROVE'
-                    ? 'e.g. Verified against lecture log.'
-                    : decisionType === 'REJECT'
-                    ? subjectRejectionCategory === 'other'
-                      ? 'Enter mandatory explanation for rejection...'
-                      : 'Optional notes for student...'
-                    : 'e.g. Please re-verify lab attendance records for week 4.'
-                }
-                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
-              />
-            </div>
+            {decisionType === 'CORRECTION_REQUIRED' && (
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Explanation / Instructions (Mandatory)
+                </label>
+                <textarea
+                  rows={3}
+                  value={decisionRemarks}
+                  onChange={(e) => {
+                    setDecisionRemarks(e.target.value);
+                    setDecisionModalError(null);
+                  }}
+                  placeholder="e.g. Please re-verify lab attendance records for week 4."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
               <button
@@ -1734,15 +1790,22 @@ export const FacultyDashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={handleConfirmSubjectDecision}
+                disabled={
+                  decisionType === 'REJECT'
+                    ? !subjectRejectionCategory || (subjectRejectionCategory === 'other' && !decisionRemarks.trim())
+                    : !decisionRemarks.trim()
+                }
                 className={`px-4 py-1.5 rounded-xl text-white text-xs font-bold shadow-md transition ${
-                  decisionType === 'APPROVE'
-                    ? 'bg-emerald-600 hover:bg-emerald-500'
-                    : decisionType === 'REJECT'
-                    ? 'bg-rose-600 hover:bg-rose-500'
+                  decisionType === 'REJECT'
+                    ? !subjectRejectionCategory || (subjectRejectionCategory === 'other' && !decisionRemarks.trim())
+                      ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
+                      : 'bg-rose-600 hover:bg-rose-500'
+                    : !decisionRemarks.trim()
+                    ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
                     : 'bg-purple-600 hover:bg-purple-500'
                 }`}
               >
-                Confirm Decision
+                {decisionType === 'REJECT' ? 'Confirm Rejection' : 'Request Correction'}
               </button>
             </div>
           </div>

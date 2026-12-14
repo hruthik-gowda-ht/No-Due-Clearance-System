@@ -381,9 +381,14 @@ export const StudentDashboard: React.FC = () => {
                   </Link>
                 )}
 
-                {['ACTION_REQUIRED', 'RESUBMISSION_REQUIRED', 'REJECTED'].includes(
+                {(['ACTION_REQUIRED', 'RESUBMISSION_REQUIRED', 'REJECTED'].includes(
                   activeRequest.status?.toUpperCase()
-                ) && (
+                ) ||
+                  Boolean(
+                    academicRecord?.subject_entries?.some(
+                      (s) => s.approval_status === 'REJECTED'
+                    )
+                  )) && (
                   <button
                     type="button"
                     onClick={() => setShowResubmitModal(true)}

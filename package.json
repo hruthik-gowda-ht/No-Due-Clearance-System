@@ -19,7 +19,8 @@
     "verify:multi-subject-teachers": "npx tsx scripts/verify_teacher_multi_subject_assignments.mjs",
     "verify:rejection-payment": "npx tsx scripts/verify_rejection_payment_workflow.mjs",
     "verify:hod-qr-audit": "npx tsx scripts/verify_hod_qr_and_audit_logs.mjs",
-    "verify:subject-attendance-control": "npx tsx scripts/verify_subject_attendance_control.mjs"
+    "verify:subject-attendance-control": "npx tsx scripts/verify_subject_attendance_control.mjs",
+    "verify:unified-approvals": "npx tsx scripts/verify_unified_department_approvals.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

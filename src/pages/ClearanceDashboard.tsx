@@ -31,6 +31,7 @@ import {
   Filter,
   Check,
   X,
+  Lock,
   ShieldAlert,
 } from 'lucide-react';
 
@@ -54,8 +55,9 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'payment_required'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Rejection modal
+  // Rejection modal & action lock
   const [rejectingItem, setRejectingItem] = useState<ClearanceItem | null>(null);
+  const [processingItemId, setProcessingItemId] = useState<string | null>(null);
   const [notificationMsg, setNotificationMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const meta = {
@@ -90,8 +92,22 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
   const Icon = meta.icon;
 
   useEffect(() => {
-    if (user) {
+    setActiveTab('clearances');
+    setStatusFilter('all');
+    setSearchQuery('');
+    setRejectingItem(null);
+    setReviewingPayment(null);
+    setNotificationMsg(null);
+    setItems([]);
+    setPendingPayments([]);
+    setPaymentHistory([]);
+  }, [authority]);
+
+  useEffect(() => {
+    if (user && (user.role === meta.role || user.role === 'admin')) {
       loadData();
+    } else {
+      setIsLoading(false);
     }
   }, [authority, user]);
 
@@ -99,12 +115,22 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
     try {
       setIsLoading(true);
       const data = await api.getAuthorityClearanceData(authority, user?.id);
-      setItems(data.items);
-      setActiveQr(data.activeQr);
-      setPendingPayments((data as any).pendingPayments || []);
-      setPaymentHistory((data as any).paymentHistory || []);
+      const safeItems = Array.isArray(data?.items)
+        ? data.items.filter((i: ClearanceItem) => i.authority === authority)
+        : [];
+      const safePending = Array.isArray((data as any)?.pendingPayments)
+        ? (data as any).pendingPayments.filter((p: PaymentSubmission) => p.authority === authority)
+        : [];
+      const safeHistory = Array.isArray((data as any)?.paymentHistory)
+        ? (data as any).paymentHistory.filter((p: PaymentSubmission) => p.authority === authority)
+        : [];
 
-      if ((data as any).availableQrs && (data as any).availableQrs.length > 0) {
+      setItems(safeItems);
+      setActiveQr(data?.activeQr || null);
+      setPendingPayments(safePending);
+      setPaymentHistory(safeHistory);
+
+      if ((data as any)?.availableQrs && (data as any).availableQrs.length > 0) {
         setAvailableQrs((data as any).availableQrs);
       } else {
         const qrs = await api.getPaymentQrs();
@@ -122,16 +148,19 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
     if (!user) return;
     try {
       setNotificationMsg(null);
+      setProcessingItemId(item.id);
       await api.processClearanceDecision({
         itemId: item.id,
         reviewerId: user.id,
         decision: 'approve',
         remarks: 'Clearance verified. All dues and departmental requirements satisfied.',
       });
-      setNotificationMsg({ type: 'success', text: `Clearance successfully approved.` });
+      setNotificationMsg({ type: 'success', text: `Clearance marked as Approved / Completed.` });
       await loadData();
     } catch (err: any) {
       setNotificationMsg({ type: 'error', text: err.message || 'Approval blocked.' });
+    } finally {
+      setProcessingItemId(null);
     }
   };
 
@@ -159,19 +188,33 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
     await loadData();
   };
 
-  // Section 8.3 Clearance Metrics derived from real records
+  if (!user || (user.role !== meta.role && user.role !== 'admin')) {
+    return (
+      <div className="max-w-4xl mx-auto py-12 px-4 text-center">
+        <p className="text-slate-400">
+          Unauthorized: Only {authority.toUpperCase()} clearance staff can access this desk.
+        </p>
+      </div>
+    );
+  }
+
+  const scopedItems = items.filter((i) => i.authority === authority);
+  const scopedPendingPayments = pendingPayments.filter((p) => p.authority === authority);
+  const scopedPaymentHistory = paymentHistory.filter((p) => p.authority === authority);
+
+  // Section 8.3 Clearance Metrics derived strictly from this authority's records
   const metrics = {
-    total: items.length,
-    pending: items.filter((i) => i.status?.toUpperCase() === 'PENDING').length,
-    approved: items.filter((i) => i.status?.toUpperCase() === 'APPROVED').length,
-    rejected: items.filter((i) => i.status?.toUpperCase() === 'REJECTED').length,
-    paymentRequired: items.filter((i) => i.payment_required && (i.payment_status?.toUpperCase() === 'PENDING_PAYMENT' || (i.payment_status as string) === 'required')).length,
-    evidenceUploaded: items.filter((i) => i.payment_status?.toUpperCase() === 'PENDING_REVIEW' || (i.payment_status as string) === 'screenshot_uploaded').length,
-    paymentConfirmed: items.filter((i) => i.payment_status?.toUpperCase() === 'CONFIRMED' || (i.payment_status as string) === 'verified_by_faculty').length,
+    total: scopedItems.length,
+    pending: scopedItems.filter((i) => i.status?.toUpperCase() === 'PENDING').length,
+    approved: scopedItems.filter((i) => i.status?.toUpperCase() === 'APPROVED').length,
+    rejected: scopedItems.filter((i) => i.status?.toUpperCase() === 'REJECTED').length,
+    paymentRequired: scopedItems.filter((i) => i.payment_required && (i.payment_status?.toUpperCase() === 'PENDING_PAYMENT' || (i.payment_status as string) === 'required')).length,
+    evidenceUploaded: scopedItems.filter((i) => i.payment_status?.toUpperCase() === 'PENDING_REVIEW' || (i.payment_status as string) === 'screenshot_uploaded').length,
+    paymentConfirmed: scopedItems.filter((i) => i.payment_status?.toUpperCase() === 'CONFIRMED' || (i.payment_status as string) === 'verified_by_faculty').length,
   };
 
   // Filtered items
-  const filteredItems = items.filter((item) => {
+  const filteredItems = scopedItems.filter((item) => {
     const req = (item as any).request;
     const student = req?.student;
     const matchesSearch =
@@ -246,7 +289,7 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
             <span className="text-xl font-black text-blue-400 font-mono">{metrics.pending}</span>
           </div>
           <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Approved</span>
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">Approved / Completed</span>
             <span className="text-xl font-black text-emerald-400 font-mono">{metrics.approved}</span>
           </div>
           <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
@@ -302,7 +345,7 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
           }`}
         >
           <ShieldAlert className="w-4 h-4" />
-          Clearance Queue ({items.length})
+          Clearance Queue ({scopedItems.length})
         </button>
 
         <button
@@ -316,9 +359,9 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
         >
           <CreditCard className="w-4 h-4" />
           Payment Verification Queue
-          {pendingPayments.length > 0 && (
+          {scopedPendingPayments.length > 0 && (
             <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold">
-              {pendingPayments.length}
+              {scopedPendingPayments.length}
             </span>
           )}
         </button>
@@ -350,14 +393,14 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {paymentHistory.length === 0 ? (
+                  {scopedPaymentHistory.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="p-8 text-center text-slate-500">
                         No payment submissions recorded for this desk yet.
                       </td>
                     </tr>
                   ) : (
-                    paymentHistory.map((sub) => (
+                    scopedPaymentHistory.map((sub) => (
                       <tr key={sub.id} className="hover:bg-slate-800/30 transition">
                         <td className="p-4">
                           <p className="font-bold text-slate-200">{sub.student_name}</p>
@@ -437,7 +480,7 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
                   : 'text-slate-400 hover:text-slate-200 bg-slate-900 border border-slate-800'
               }`}
             >
-              {st.replace(/_/g, ' ')}
+              {st === 'approved' ? 'Approved / Completed' : st.replace(/_/g, ' ')}
             </button>
           ))}
         </div>
@@ -469,6 +512,14 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
                   const req = (item as any).request;
                   const student = req?.student;
                   const isFacultyApproved = req?.faculty_status?.toUpperCase() === 'APPROVED';
+                  const isApproved = item.status?.toUpperCase() === 'APPROVED';
+                  const isRejected = item.status?.toUpperCase() === 'REJECTED';
+                  const payNorm = (item.payment_status || '').toUpperCase();
+                  const hasUnconfirmedPayment = Boolean(
+                    item.payment_required &&
+                      !['CONFIRMED', 'VERIFIED_BY_FACULTY', 'NOT_REQUIRED'].includes(payNorm)
+                  );
+                  const canApprove = isFacultyApproved && !hasUnconfirmedPayment && processingItemId !== item.id;
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-800/30 transition">
@@ -515,46 +566,55 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({ authorit
                       </td>
                       <td className="p-4 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          {item.status?.toUpperCase() !== 'APPROVED' && (
-                            <button
-                              type="button"
-                              onClick={() => handleApprove(item)}
-                              disabled={!isFacultyApproved}
-                              title={
-                                !isFacultyApproved
-                                  ? 'Blocked: Faculty academic verification must be approved first.'
-                                  : 'Approve clearance'
-                              }
-                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                                isFacultyApproved
-                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
-                                  : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-                              }`}
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              Approve
-                            </button>
-                          )}
+                          {isApproved ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                              <Lock className="w-3 h-3" />
+                              Approved / Completed
+                            </span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleApprove(item)}
+                                disabled={!canApprove}
+                                title={
+                                  !isFacultyApproved
+                                    ? 'Blocked: Faculty academic verification must be approved first.'
+                                    : hasUnconfirmedPayment
+                                    ? 'Blocked: Required payment evidence must be verified first.'
+                                    : 'Approve clearance directly'
+                                }
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                                  canApprove
+                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
+                                    : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                                }`}
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                {processingItemId === item.id ? 'Approving...' : 'Approve'}
+                              </button>
 
-                          {item.status?.toUpperCase() !== 'REJECTED' && (
-                            <button
-                              type="button"
-                              onClick={() => setRejectingItem(item)}
-                              disabled={!isFacultyApproved}
-                              title={
-                                !isFacultyApproved
-                                  ? 'Blocked: Faculty academic verification must be approved first.'
-                                  : 'Reject / Set Payment Due'
-                              }
-                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                                isFacultyApproved
-                                  ? 'bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/50'
-                                  : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-                              }`}
-                            >
-                              <X className="w-3.5 h-3.5" />
-                              Reject / Require Dues
-                            </button>
+                              {!isRejected && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRejectingItem(item)}
+                                  disabled={!isFacultyApproved || processingItemId === item.id}
+                                  title={
+                                    !isFacultyApproved
+                                      ? 'Blocked: Faculty academic verification must be approved first.'
+                                      : 'Reject clearance with reason'
+                                  }
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                                    isFacultyApproved && processingItemId !== item.id
+                                      ? 'bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/50'
+                                      : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                                  }`}
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  Reject
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>

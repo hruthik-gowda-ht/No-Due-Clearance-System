@@ -63,11 +63,29 @@ async function runTests() {
     facultyDashSrc.includes('attended > held')
   );
   check('FacultyDashboard disables Approve, Reject, and Correction until valid attendance is saved',
-    facultyDashSrc.includes("onClick={() => handleOpenSubjectDecision(sub, 'APPROVE')}") &&
+    facultyDashSrc.includes('onClick={() => handleDirectApproveSubject(sub)}') &&
     facultyDashSrc.includes("onClick={() => handleOpenSubjectDecision(sub, 'REJECT')}") &&
     facultyDashSrc.includes('Approval blocked: Enter and save valid attendance first.') &&
     facultyDashSrc.includes('Rejection blocked: Enter and save valid attendance first.') &&
-    (facultyDashSrc.match(/disabled=\{!isEntered \|\| isApproved\}/g) || []).length >= 3
+    (facultyDashSrc.match(/disabled=\{!isEntered \|\| isApproved \|\| processingSubjectId === sub\.id\}/g) || []).length >= 3
+  );
+  check('FacultyDashboard processes approval directly and limits decision modal to Reject/Correction',
+    !facultyDashSrc.includes("type: 'APPROVE' | 'REJECT'") &&
+    facultyDashSrc.includes("(decisionType === 'REJECT' || decisionType === 'CORRECTION_REQUIRED')") &&
+    facultyDashSrc.includes("subjectRejectionCategory === 'other' && (") &&
+    !facultyDashSrc.includes('Additional Remarks (Optional)')
+  );
+  const rejectionModalSrc = fs.readFileSync(path.resolve('src/components/RejectionModal.tsx'), 'utf-8');
+  check('RejectionModal displays explanation text field ONLY when Other is selected',
+    rejectionModalSrc.includes('{isOther && (') &&
+    !rejectionModalSrc.includes('Additional Remarks (Optional)')
+  );
+  check('FacultyDashboard removes attendance display beside teacher name while preserving teacher profile & eligibility logic',
+    !facultyDashSrc.includes('Required Attendance Threshold') &&
+    !facultyDashSrc.includes('Rule 7.2: Academic approvals strictly blocked below') &&
+    facultyDashSrc.includes('{user.full_name}') &&
+    facultyDashSrc.includes('Department of {user.department}') &&
+    facultyDashSrc.includes('api.getAttendanceThreshold()')
   );
   check('FacultyDashboard disables inline Save button when counts are invalid',
     facultyDashSrc.includes('disabled={!inlineCountsCheck?.valid}')
@@ -328,7 +346,7 @@ async function runTests() {
   await api.rejectSubjectAttendance(
     dbmsRec.id,
     teacher1.id,
-    'Pending DBMS practical record & assignment submission',
+    undefined,
     'no_assignment'
   );
   const subsAfterDbmsReject = Engine.getSubjectAttendanceForStudent(student.id, req.id);
@@ -337,7 +355,7 @@ async function runTests() {
     subsAfterDbmsReject.find((r) => r.id === cnRec.id)?.approval_status === 'APPROVED' &&
     subsAfterDbmsReject.find((r) => r.id === cnRec.id)?.is_locked === true
   );
-  check('Rejection reason recorded in approval decisions & rejection history',
+  check('No Assignment rejection recorded cleanly without custom text in approval & rejection history',
     Engine.getTeacherApprovalDecisions(req.id).some(
       (d) => d.subject_record_id === dbmsRec.id && d.decision === 'REJECT' && d.rejection_category === 'no_assignment'
     ) &&
@@ -345,11 +363,26 @@ async function runTests() {
       (h) => h.request_id === req.id && h.subject_name === 'DBMS (SAC)' && h.rejection_category === 'no_assignment'
     )
   );
+  await api.rejectSubjectAttendance(
+    dbmsRec.id,
+    teacher1.id,
+    'Pending DBMS viva documentation',
+    'other'
+  );
+  check('Other rejection reason saves custom explanation in rejection history',
+    Engine.getRejections().some(
+      (h) =>
+        h.request_id === req.id &&
+        h.subject_name === 'DBMS (SAC)' &&
+        h.rejection_category === 'other' &&
+        h.explanation.includes('Pending DBMS viva documentation')
+    )
+  );
   await expectThrows('Overall gate blocked while DBMS is rejected', () => {
     Engine.verifyFacultyApproval(req.id, teacher2.id, 'Cannot approve while rejected');
   });
 
-  console.log('\n--- TEST GROUP 6: Re-enter Rejected DBMS, Approve Remaining Subjects & Pass Gate ---');
+  console.log('\n--- TEST GROUP 6: Re-enter Rejected DBMS, Direct Approve Remaining Subjects & Pass Gate ---');
   await api.recordSubjectAttendance({
     subjectRecordId: dbmsRec.id,
     classesHeld: 40,
@@ -357,7 +390,7 @@ async function runTests() {
     facultyId: teacher1.id,
     remarks: 'Condoned & updated attendance to 36/40',
   });
-  await api.approveSubjectAttendance(dbmsRec.id, teacher1.id, 'DBMS approved after update.');
+  await api.approveSubjectAttendance(dbmsRec.id, teacher1.id);
 
   const t1Final = await api.getFacultyDashboardData(teacher1.id);
   check('Teacher 1 now sees both CN and DBMS in Completed & 0 pending for this request',
@@ -374,8 +407,8 @@ async function runTests() {
     Engine.verifyFacultyApproval(req.id, teacher1.id, 'AI not yet approved');
   });
 
-  // Teacher 2 approves AI
-  await api.approveSubjectAttendance(aiRec.id, teacher2.id, 'AI approved.');
+  // Teacher 2 directly approves AI without remarks or rejection fields
+  await api.approveSubjectAttendance(aiRec.id, teacher2.id);
 
   // Verify overall weighted percentage: (45 + 36 + 32) / (50 + 40 + 35) = 113 / 125 = 90.4%
   const finalAcad = Engine.getAcademicRecords().find(

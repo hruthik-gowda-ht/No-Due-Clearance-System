@@ -230,7 +230,10 @@ function get<T>(key: string, defaultVal: T): T {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : memoryStore.get(key);
     if (!raw) return defaultVal;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (parsed === null || parsed === undefined) return defaultVal;
+    if (Array.isArray(defaultVal) && !Array.isArray(parsed)) return defaultVal;
+    return parsed as T;
   } catch {
     return defaultVal;
   }
@@ -271,10 +274,13 @@ export function initializeEngine(): void {
   if (!hasKey(STORAGE_KEYS.PROFILES)) {
     set(STORAGE_KEYS.PROFILES, SEED_PROFILES);
   } else {
-    // Sanitize existing stored profiles
+    // Sanitize existing stored profiles safely
     const storedProfiles = get<UserProfile[]>(STORAGE_KEYS.PROFILES, SEED_PROFILES);
-    const sanitizedProfiles = storedProfiles.filter(
-      (p) => !FAKE_ACCOUNT_IDS.has(p.id) && !FAKE_ACCOUNT_EMAILS.has(p.email.toLowerCase())
+    const validProfiles = Array.isArray(storedProfiles) ? storedProfiles.filter((p) => p && typeof p.id === 'string') : [];
+    const sanitizedProfiles = validProfiles.filter(
+      (p) =>
+        !FAKE_ACCOUNT_IDS.has(p.id) &&
+        !(typeof p.email === 'string' && FAKE_ACCOUNT_EMAILS.has(p.email.toLowerCase()))
     );
 
     // If student was assigned to fake faculty, reset assignment
@@ -287,12 +293,12 @@ export function initializeEngine(): void {
 
     // Ensure System Administrator exists if not explicitly deleted (Section 30: admin@gmail.com)
     const deletedAdmins = get<string[]>(STORAGE_KEYS.DELETED_ADMIN_ACCOUNTS, []);
-    if (!sanitizedProfiles.some((p) => p.role === 'admin') && !deletedAdmins.includes('admin@gmail.com')) {
+    if (!sanitizedProfiles.some((p) => p && p.role === 'admin') && !deletedAdmins.includes('admin@gmail.com')) {
       sanitizedProfiles.unshift(SEED_PROFILES[0]);
     }
     // Update admin full_name to Dr. Srikantappa As (replacing Dr. H. N. Suresh or any default name)
     sanitizedProfiles.forEach((p) => {
-      if (p.role === 'admin' || p.full_name === 'Dr. H. N. Suresh' || p.full_name === 'H. N. Suresh') {
+      if (p && (p.role === 'admin' || p.full_name === 'Dr. H. N. Suresh' || p.full_name === 'H. N. Suresh')) {
         p.full_name = 'Dr. Srikantappa As';
       }
     });
@@ -303,8 +309,14 @@ export function initializeEngine(): void {
     set(STORAGE_KEYS.CREDENTIALS, SEED_CREDENTIALS);
   } else {
     const storedCreds = get<StoredCredential[]>(STORAGE_KEYS.CREDENTIALS, SEED_CREDENTIALS);
-    const sanitizedCreds = storedCreds.filter(
-      (c) => c && c.userId && c.identifier && !FAKE_ACCOUNT_IDS.has(c.userId) && !FAKE_ACCOUNT_EMAILS.has(c.identifier.toLowerCase())
+    const validCreds = Array.isArray(storedCreds) ? storedCreds : [];
+    const sanitizedCreds = validCreds.filter(
+      (c) =>
+        c &&
+        c.userId &&
+        typeof c.identifier === 'string' &&
+        !FAKE_ACCOUNT_IDS.has(c.userId) &&
+        !FAKE_ACCOUNT_EMAILS.has(c.identifier.toLowerCase())
     );
     set(STORAGE_KEYS.CREDENTIALS, sanitizedCreds);
   }
@@ -314,7 +326,8 @@ export function initializeEngine(): void {
     set(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
   } else {
     const storedRequests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
-    storedRequests.forEach((r) => {
+    const validRequests = Array.isArray(storedRequests) ? storedRequests.filter((r) => r && typeof r.id === 'string') : [];
+    validRequests.forEach((r) => {
       if (r.assigned_faculty_id && FAKE_ACCOUNT_IDS.has(r.assigned_faculty_id)) {
         r.assigned_faculty_id = undefined;
         r.assigned_faculty_name = undefined;
@@ -323,7 +336,7 @@ export function initializeEngine(): void {
         r.faculty_assignment_status = r.assigned_faculty_id ? 'ASSIGNED' : 'UNASSIGNED';
       }
     });
-    set(STORAGE_KEYS.REQUESTS, storedRequests);
+    set(STORAGE_KEYS.REQUESTS, validRequests);
   }
 
   if (!hasKey(STORAGE_KEYS.DEPARTMENTS)) set(STORAGE_KEYS.DEPARTMENTS, SEED_DEPARTMENTS);
@@ -5348,38 +5361,118 @@ export const Engine = {
     );
   },
 
-  // Authority Clearance Work Queue with Department-Level Scope Isolation (Section 32.C & 32.D)
+  // Derive aggregate request workflow status safely without cross-department interference
+  syncOverallRequestStatus(req: NoDueRequest, allItems?: ClearanceItem[]): NoDueRequest['status'] {
+    if (req.hod_status === 'APPROVED' || req.status === 'CLEARED') {
+      return 'CLEARED';
+    }
+    if (req.hod_status === 'REJECTED') {
+      return 'ACTION_REQUIRED';
+    }
+
+    const reqItems = (allItems || this.getClearanceItems()).filter(
+      (i) => i.request_id === req.id && ['library', 'accounts', 'lab'].includes(i.authority)
+    );
+
+    const hasPendingReviewPayment =
+      reqItems.some(
+        (i) => i.payment_required && (i.payment_status || '').toUpperCase() === 'PENDING_REVIEW'
+      ) ||
+      Boolean(
+        req.attendance_shortage_payment_required &&
+          (req.attendance_shortage_payment_status || '').toUpperCase() === 'PENDING_REVIEW'
+      );
+
+    const hasOutstandingRejectionOrPayment =
+      (req.faculty_status === 'REJECTED' &&
+        (req.attendance_shortage_payment_status || '').toUpperCase() !== 'PENDING_REVIEW') ||
+      reqItems.some((i) => {
+        const payUp = (i.payment_status || '').toUpperCase();
+        const itemWaitingPayReview = i.payment_required && payUp === 'PENDING_REVIEW';
+        if (i.status === 'REJECTED' && !itemWaitingPayReview) return true;
+        return (
+          Boolean(i.payment_required) &&
+          ['PENDING_PAYMENT', 'PAYMENT_REQUIRED', 'AWAITING_PAYMENT', 'REQUIRED', 'REJECTED'].includes(payUp)
+        );
+      }) ||
+      (req.library_status === 'REJECTED' &&
+        !reqItems.some((i) => i.authority === 'library' && i.payment_required && (i.payment_status || '').toUpperCase() === 'PENDING_REVIEW')) ||
+      (req.accounts_status === 'REJECTED' &&
+        !reqItems.some((i) => i.authority === 'accounts' && i.payment_required && (i.payment_status || '').toUpperCase() === 'PENDING_REVIEW')) ||
+      (req.lab_status === 'REJECTED' &&
+        !reqItems.some((i) => i.authority === 'lab' && i.payment_required && (i.payment_status || '').toUpperCase() === 'PENDING_REVIEW'));
+
+    const allThreeApproved =
+      reqItems.length === 3 &&
+      reqItems.every((i) => i.status === 'APPROVED') &&
+      req.library_status === 'APPROVED' &&
+      req.accounts_status === 'APPROVED' &&
+      req.lab_status === 'APPROVED';
+
+    if (hasOutstandingRejectionOrPayment) {
+      return 'ACTION_REQUIRED';
+    }
+    if (hasPendingReviewPayment) {
+      return 'PAYMENT_VERIFICATION_PENDING';
+    }
+    if (req.faculty_status === 'APPROVED' && allThreeApproved) {
+      return 'HOD_REVIEW';
+    }
+    if (req.faculty_status === 'APPROVED') {
+      return 'IN_REVIEW';
+    }
+    return 'PENDING_FACULTY_REVIEW';
+  },
+
+  // Authority Clearance Work Queue with Strict Role & Department Isolation (Library, Accounts, Lab)
   getClearanceDataForAuthority(authority: AuthorityType, userId?: string) {
+    const emptyResult = {
+      items: [] as ClearanceItem[],
+      activeQr: null as PaymentQrConfig | null,
+      commonQr: null as PaymentQrConfig | null,
+      availableQrs: [] as PaymentQrConfig[],
+      pendingPayments: [] as PaymentSubmission[],
+      paymentHistory: [] as PaymentSubmission[],
+    };
+
+    const user = userId ? this.getProfileById(userId) : undefined;
+    const expectedRoleMap: Record<string, UserRole> = {
+      library: 'library_staff',
+      accounts: 'accounts_staff',
+      lab: 'lab_staff',
+    };
+
+    if (user && user.role !== 'admin') {
+      const expectedRole = expectedRoleMap[authority];
+      if (!expectedRole || user.role !== expectedRole) {
+        return emptyResult;
+      }
+      if (!user.is_active || user.is_verified === false || user.verification_status !== 'VERIFIED') {
+        return emptyResult;
+      }
+    }
+
     const items = this.getClearanceItems().filter((ci) => ci.authority === authority);
     const requests = this.getRequests();
     const payments = this.getPayments();
-    const user = userId ? this.getProfileById(userId) : undefined;
 
     let filteredItems = items;
     if (user && user.role !== 'admin') {
-      // Laboratory Staff strictly restricted to authorized department
+      // Laboratory Staff strictly restricted to authorized academic department
       if (authority === 'lab' || user.role === 'lab_staff') {
         filteredItems = items.filter((item) => {
           const req = requests.find((r) => r.id === item.request_id);
           if (!req) return false;
           return this.isDepartmentMatch(user.department_id || user.department, req.department);
         });
-      } else if (user.department_id && user.department_id !== 'dept-central' && user.department_id !== 'all') {
-        const depts = this.getDepartments();
-        const isConfiguredDept = depts.some((d) => d.id === user.department_id);
-        if (isConfiguredDept) {
-          filteredItems = items.filter((item) => {
-            const req = requests.find((r) => r.id === item.request_id);
-            if (!req) return false;
-            return this.isDepartmentMatch(user.department_id || user.department, req.department);
-          });
-        }
       }
     }
 
     const itemsWithDetails = filteredItems.map((item) => {
       const req = requests.find((r) => r.id === item.request_id);
-      const sub = payments.find((p) => p.clearance_item_id === item.id);
+      const sub = payments.find(
+        (p) => p.clearance_item_id === item.id && p.authority === authority
+      );
       return {
         ...item,
         request: req,
@@ -5394,7 +5487,7 @@ export const Engine = {
         const req = requests.find((r) => r.id === p.request_id);
         return req ? this.isDepartmentMatch(user.department_id || user.department, req.department) : false;
       }
-      return filteredReqIds.has(p.request_id) || !user || user.role === 'admin' || user.role === `${authority}_staff`;
+      return filteredReqIds.has(p.request_id) || !user || user.role === 'admin' || user.role === expectedRoleMap[authority];
     });
 
     const pendingPayments = scopedPayments.filter((p) => p.verification_status === 'PENDING_REVIEW');
@@ -5489,7 +5582,23 @@ export const Engine = {
 
     const prevItemStatus = item.status;
 
+    if (params.decision === 'reject' && item.status === 'APPROVED') {
+      throw new Error(
+        `Clearance for ${item.authority} is already Approved / Completed and cannot be rejected.`
+      );
+    }
+
     if (params.decision === 'approve') {
+      const payNorm = (item.payment_status || '').toUpperCase();
+      if (
+        item.payment_required &&
+        !['CONFIRMED', 'VERIFIED_BY_FACULTY', 'NOT_REQUIRED'].includes(payNorm)
+      ) {
+        throw new Error(
+          `Approval Blocked: Required ${item.authority} payment must be confirmed before approving clearance.`
+        );
+      }
+
       item.status = 'APPROVED';
       item.remarks = params.remarks;
       item.reviewed_by = params.reviewerId;
@@ -5506,17 +5615,17 @@ export const Engine = {
       items[itemIdx] = item;
       set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
 
-      // Check if all 3 clearances are now approved
-      const reqItems = items.filter(
-        (i) => i.request_id === req.id && ['library', 'accounts', 'lab'].includes(i.authority)
-      );
-      const allThreeApproved =
-        reqItems.length === 3 && reqItems.every((i) => i.status === 'APPROVED');
+      const nextOverall = this.syncOverallRequestStatus(req, items);
+      req.status = nextOverall;
 
-      // If all 3 clearances AND faculty are approved, advance to HOD review!
-      if (allThreeApproved && req.faculty_status === 'APPROVED') {
-        req.status = 'HOD_REVIEW';
-        const hod = this.getProfiles().find((p) => p.role === 'hod');
+      // If all 3 clearances AND faculty are approved and no unresolved action/payment remains, notify HOD
+      if (nextOverall === 'HOD_REVIEW') {
+        const hod = this.getProfiles().find(
+          (p) =>
+            p.role === 'hod' &&
+            p.is_active &&
+            this.isDepartmentMatch(p.department_id || p.department, req.department)
+        );
         if (hod) {
           this.createNotification(
             hod.id,
@@ -5639,10 +5748,10 @@ export const Engine = {
       if (item.authority === 'library') req.library_status = 'REJECTED';
       if (item.authority === 'accounts') req.accounts_status = 'REJECTED';
       if (item.authority === 'lab') req.lab_status = 'REJECTED';
-      req.status = 'ACTION_REQUIRED';
 
       items[itemIdx] = item;
       set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
+      req.status = this.syncOverallRequestStatus(req, items);
 
       req.updated_at = new Date().toISOString();
       requests[reqIdx] = req;
@@ -5848,7 +5957,7 @@ export const Engine = {
       req.attendance_shortage_payment_status = 'PENDING_REVIEW';
     }
 
-    req.status = 'PAYMENT_VERIFICATION_PENDING';
+    req.status = this.syncOverallRequestStatus(req, items);
     req.updated_at = new Date().toISOString();
     requests[reqIdx] = req;
     set(STORAGE_KEYS.REQUESTS, requests);
@@ -6023,11 +6132,12 @@ export const Engine = {
         item.status = 'PENDING';
         item.remarks = `Payment of ₹${submission.amount} verified. Clearance returned to Pending for separate final approval.`;
         item.updated_at = new Date().toISOString();
+        items[itemIdx] = item;
 
         if (item.authority === 'library') req.library_status = 'PENDING';
         if (item.authority === 'accounts') req.accounts_status = 'PENDING';
         if (item.authority === 'lab') req.lab_status = 'PENDING';
-        req.status = 'IN_REVIEW';
+        req.status = this.syncOverallRequestStatus(req, items);
       } else {
         req.attendance_shortage_payment_status = 'CONFIRMED';
         req.faculty_status = 'PENDING';
@@ -6055,11 +6165,12 @@ export const Engine = {
       if (item) {
         item.payment_status = 'REJECTED';
         item.updated_at = new Date().toISOString();
+        items[itemIdx] = item;
       } else {
         req.attendance_shortage_payment_status = 'REJECTED';
       }
 
-      req.status = 'ACTION_REQUIRED';
+      req.status = this.syncOverallRequestStatus(req, items);
       req.updated_at = new Date().toISOString();
 
       this.createNotification(
@@ -6294,10 +6405,28 @@ export const Engine = {
     });
     set(STORAGE_KEYS.RESUBMISSIONS, resubmissions);
 
+    const subjectRecords = this.getSubjectAttendanceRecords();
+    let reopenedRejectedSubject = false;
+    subjectRecords.forEach((sub) => {
+      if (sub.request_id === requestId && sub.approval_status === 'REJECTED') {
+        sub.approval_status =
+          sub.status === 'ENTERED' && sub.attendance_percentage !== null
+            ? 'AWAITING_APPROVAL'
+            : 'WAITING_FOR_ATTENDANCE';
+        sub.updated_at = new Date().toISOString();
+        reopenedRejectedSubject = true;
+      }
+    });
+    if (reopenedRejectedSubject) {
+      set(STORAGE_KEYS.SUBJECT_ATTENDANCE, subjectRecords);
+    }
+
     // Reopen ONLY affected clearances while preserving unaffected valid approvals!
     if (req.faculty_status === 'REJECTED') {
       req.faculty_status = 'PENDING';
       req.status = 'SUBMITTED';
+    } else if (reopenedRejectedSubject && req.faculty_status !== 'APPROVED') {
+      req.status = 'PENDING_FACULTY_REVIEW';
     } else if (req.hod_status === 'REJECTED') {
       req.hod_status = 'PENDING';
       const prereqsOk =
@@ -6312,10 +6441,13 @@ export const Engine = {
         if (item.request_id === requestId && item.status === 'REJECTED') {
           item.status = 'PENDING';
           item.updated_at = new Date().toISOString();
+          if (item.authority === 'library') req.library_status = 'PENDING';
+          if (item.authority === 'accounts') req.accounts_status = 'PENDING';
+          if (item.authority === 'lab') req.lab_status = 'PENDING';
         }
       });
       set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
-      req.status = 'IN_REVIEW';
+      req.status = this.syncOverallRequestStatus(req, items);
     }
 
     req.updated_at = new Date().toISOString();
