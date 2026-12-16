@@ -269,9 +269,9 @@ async function runTests() {
     });
   }
 
-  // Now responsible Faculty 1 can approve academic verification
-  const approvedReq = Engine.verifyFacultyApproval(req.id, fac1.id, 'All subject attendance verified and complete.');
-  check('Academic verification successfully approved', approvedReq.faculty_status === 'APPROVED');
+  // Responsible request auto-completes Academic Verification once all subject teachers approve
+  const approvedReq = Engine.getRequestById(req.id);
+  check('Academic verification automatically approved', approvedReq.faculty_status === 'APPROVED');
   check('Request transitioned to IN_REVIEW for parallel clearances', approvedReq.status === 'IN_REVIEW');
 
   // Verify clearance items were created

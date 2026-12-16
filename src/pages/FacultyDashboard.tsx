@@ -15,6 +15,7 @@ import {
   UserProfile,
   RejectionCategoryType,
   REJECTION_REASON_OPTIONS,
+  formatRejectionCategoryLabel,
   SubjectAttendanceRecord,
   TeacherApprovalDecision,
   IndependentTeacherRequestSummary,
@@ -38,7 +39,6 @@ import {
   Save,
   X,
   Clock,
-  ShieldAlert,
   BookOpen,
   Lock,
   Unlock,
@@ -260,11 +260,18 @@ export const FacultyDashboard: React.FC = () => {
         throw new Error('Approval blocked: Enter and save valid attendance first.');
       }
 
-      await api.approveSubjectAttendance(sub.id, user.id);
-      setNotificationMsg({
-        type: 'success',
-        text: `Subject ${sub.subject_name} marked as Approved (Completed).`,
-      });
+      const res = await api.approveSubjectAttendance(sub.id, user.id);
+      if (res?.request?.faculty_status === 'APPROVED') {
+        setNotificationMsg({
+          type: 'success',
+          text: `Subject ${sub.subject_name} marked as Approved (Completed). All required faculty approvals are now complete — request automatically routed to Central Library, Central Accounts, and Department Lab.`,
+        });
+      } else {
+        setNotificationMsg({
+          type: 'success',
+          text: `Subject ${sub.subject_name} marked as Approved (Completed). Remaining subject teachers must still approve before automatic department routing.`,
+        });
+      }
       await loadData();
     } catch (err: any) {
       setNotificationMsg({ type: 'error', text: err.message || 'Failed to approve subject.' });
@@ -386,10 +393,14 @@ export const FacultyDashboard: React.FC = () => {
       Boolean(student?.student_id?.toLowerCase().includes(q))
     );
   };
-  const allPendingSubjectTasks = mySubjectRecords.filter((s) => s.approval_status !== 'APPROVED');
+  const allPendingSubjectTasks = mySubjectRecords.filter(
+    (s) => s.approval_status !== 'APPROVED' && s.approval_status !== 'REJECTED'
+  );
   const allCompletedSubjectTasks = mySubjectRecords.filter((s) => s.approval_status === 'APPROVED');
+  const allRejectedSubjectTasks = mySubjectRecords.filter((s) => s.approval_status === 'REJECTED');
   const pendingSubjectTasks = allPendingSubjectTasks.filter(matchesSubjectSearch);
   const completedSubjectTasks = allCompletedSubjectTasks.filter(matchesSubjectSearch);
+  const rejectedSubjectTasks = allRejectedSubjectTasks.filter(matchesSubjectSearch);
 
   const uniqueSubjectFilterNames = Array.from(
     new Set([
@@ -398,6 +409,9 @@ export const FacultyDashboard: React.FC = () => {
       ...teacherDecisions.map((d) => d.subject_name),
     ])
   ).sort((a, b) => a.localeCompare(b));
+
+  const findParentRequest = (requestId: string): NoDueRequest | undefined =>
+    requests.find((r) => r.id === requestId) || subjectRequests.find((r) => r.id === requestId);
 
   const groupItemsBySubject = <T extends { subject_name: string; semester?: number; request_id?: string }>(
     items: T[]
@@ -421,6 +435,7 @@ export const FacultyDashboard: React.FC = () => {
 
   const pendingGroupedBySubject = groupItemsBySubject(pendingSubjectTasks);
   const completedGroupedBySubject = groupItemsBySubject(completedSubjectTasks);
+  const rejectedGroupedBySubject = groupItemsBySubject(rejectedSubjectTasks);
   const filteredTeacherDecisions = teacherDecisions.filter((d) => {
     if (subjectFilter !== 'ALL' && d.subject_name.toLowerCase() !== subjectFilter.toLowerCase()) {
       return false;
@@ -439,7 +454,7 @@ export const FacultyDashboard: React.FC = () => {
 
   const renderGroupedSubjectTaskSection = (
     groups: { subjectName: string; semester?: number; items: SubjectAttendanceRecord[] }[],
-    mode: 'pending' | 'completed',
+    mode: 'pending' | 'completed' | 'rejected',
     emptyMessage: string
   ) => {
     if (groups.length === 0) {
@@ -466,10 +481,12 @@ export const FacultyDashboard: React.FC = () => {
                 className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
                   mode === 'completed'
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : mode === 'rejected'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                     : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                 }`}
               >
-                {grp.items.length} {mode === 'completed' ? 'approved' : 'pending'}
+                {grp.items.length} {mode === 'completed' ? 'approved' : mode === 'rejected' ? 'rejected' : 'pending'}
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -482,7 +499,7 @@ export const FacultyDashboard: React.FC = () => {
                     <th className="p-4">Attendance Value</th>
                     <th className="p-4">Approval Status</th>
                     <th className="p-4">Remarks</th>
-                    <th className="p-4 text-right">{mode === 'completed' ? 'Status' : 'Actions'}</th>
+                    <th className="p-4 text-right">{mode === 'pending' ? 'Actions' : 'Status'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
@@ -496,13 +513,9 @@ export const FacultyDashboard: React.FC = () => {
     );
   };
 
-  const findParentRequest = (requestId: string): NoDueRequest | undefined =>
-    requests.find((r) => r.id === requestId) || subjectRequests.find((r) => r.id === requestId);
-
-  const renderSubjectTaskRow = (sub: SubjectAttendanceRecord, mode: 'pending' | 'completed') => {
+  const renderSubjectTaskRow = (sub: SubjectAttendanceRecord, mode: 'pending' | 'completed' | 'rejected') => {
     const isEditing = editingSubjectId === sub.id;
     const student = students.find((st) => st.id === sub.student_id);
-    const parentReq = findParentRequest(sub.request_id);
     const savedCountsCheck = validateSubjectClassCounts(
       sub.classes_held ?? (sub as any).classes_conducted,
       sub.classes_attended
@@ -519,14 +532,6 @@ export const FacultyDashboard: React.FC = () => {
         <td className="p-4">
           <p className="font-bold text-slate-200">{student?.full_name || 'Student'}</p>
           <p className="font-mono text-slate-400 text-[11px]">{student?.student_id || sub.student_id}</p>
-          {parentReq && (
-            <p className="text-[10px] text-slate-500 mt-0.5">
-              Overall Stage:{' '}
-              <span className={parentReq.faculty_status === 'APPROVED' ? 'text-emerald-400 font-semibold' : 'text-amber-300 font-semibold'}>
-                {parentReq.faculty_status === 'APPROVED' ? 'Academic Approved' : 'Pending Faculty Review'}
-              </span>
-            </p>
-          )}
         </td>
         <td className="p-4">
           <p className="font-semibold text-slate-200">{sub.subject_name}</p>
@@ -700,10 +705,15 @@ export const FacultyDashboard: React.FC = () => {
           ) : (
             <div className="flex items-center justify-end gap-1.5">
               {isAssignedTeacher ? (
-                mode === 'completed' ? (
+                mode === 'completed' || isApproved ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
                     <Lock className="w-3 h-3" />
-                    Completed
+                    Approved / Completed
+                  </span>
+                ) : mode === 'rejected' || isRejected ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[11px] font-bold">
+                    <Lock className="w-3 h-3" />
+                    Rejected (Awaiting Resubmission)
                   </span>
                 ) : (
                   <>
@@ -786,7 +796,7 @@ export const FacultyDashboard: React.FC = () => {
                           : 'Request attendance correction'
                       }
                       className={`p-1.5 rounded-lg border transition ${
-                        isEntered && !isApproved
+                        isEntered && !isApproved && processingSubjectId !== sub.id
                           ? 'text-purple-300 bg-purple-950/40 hover:bg-purple-900/60 border-purple-800/50'
                           : 'bg-slate-800 text-slate-500 cursor-not-allowed border-slate-700'
                       }`}
@@ -840,7 +850,9 @@ export const FacultyDashboard: React.FC = () => {
                     >
                       <BookOpen className="w-3 h-3 text-indigo-400" />
                       {sa.subject_name}
-                      <span className="text-[10px] font-mono text-blue-300">(Sem {sa.semester})</span>
+                      <span className="text-[10px] font-mono text-blue-300">
+                        ({sa.department_name ? `${sa.department_name} • ` : ''}Sem {sa.semester})
+                      </span>
                     </span>
                   ))}
                 </div>
@@ -962,22 +974,31 @@ export const FacultyDashboard: React.FC = () => {
               />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Filter className="w-4 h-4 text-slate-400" />
-              {(['all', 'pending', 'approved', 'rejected'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
-                    statusFilter === st
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200 bg-slate-900 border border-slate-800'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
+              {(['all', 'pending', 'approved', 'rejected'] as const).map((st) => {
+                const count =
+                  st === 'all'
+                    ? requests.length
+                    : requests.filter((r) => {
+                        const s = getMyStatusForRequest(r).toLowerCase();
+                        return st === 'pending' ? s === 'pending' || s === 'correction_required' : s === st;
+                      }).length;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
+                      statusFilter === st
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200 bg-slate-900 border border-slate-800'
+                    }`}
+                  >
+                    {st === 'approved' ? 'Approved / Completed' : st} ({count})
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -992,14 +1013,13 @@ export const FacultyDashboard: React.FC = () => {
                     <th className="p-4">Subject Approvals</th>
                     <th className="p-4">Eligibility</th>
                     <th className="p-4">My Approval Status</th>
-                    <th className="p-4">Overall Academic Stage</th>
                     <th className="p-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
                   {filteredRequests.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="p-8 text-center text-slate-500">
+                      <td colSpan={7} className="p-8 text-center text-slate-500">
                         No clearance requests found matching filter criteria.
                       </td>
                     </tr>
@@ -1139,19 +1159,6 @@ export const FacultyDashboard: React.FC = () => {
                               </p>
                             )}
                           </td>
-                          <td className="p-4">
-                            <StatusBadge status={req.faculty_status} type="stage" size="sm" />
-                            {mySummary?.all_teachers_approved && req.faculty_status?.toUpperCase() === 'PENDING' && (
-                              <p className="text-[10px] text-emerald-400 mt-1 font-medium">
-                                All subjects approved — ready for sign-off
-                              </p>
-                            )}
-                            {req.faculty_remarks && (
-                              <p className="text-[10px] text-slate-400 italic mt-1 line-clamp-1">
-                                "{req.faculty_remarks}"
-                              </p>
-                            )}
-                          </td>
                           <td className="p-4 text-right">
                             <div className="flex items-center justify-end gap-2">
                               <button
@@ -1172,6 +1179,16 @@ export const FacultyDashboard: React.FC = () => {
                                   <Lock className="w-3 h-3" />
                                   Approved / Completed
                                 </span>
+                              ) : req.faculty_status?.toUpperCase() === 'REJECTED' || myStatus === 'REJECTED' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[11px] font-bold">
+                                  <XCircle className="w-3 h-3" />
+                                  Rejected (Awaiting Resubmission)
+                                </span>
+                              ) : myStatus === 'APPROVED' && mySummary && mySummary.my_subjects_total > 0 && !mySummary.all_teachers_approved ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                                  <Lock className="w-3 h-3" />
+                                  Completed ({mySummary.my_subjects_approved}/{mySummary.my_subjects_total} Approved)
+                                </span>
                               ) : (
                                 <>
                                   <button
@@ -1186,10 +1203,10 @@ export const FacultyDashboard: React.FC = () => {
                                     }`}
                                   >
                                     <Check className="w-3.5 h-3.5" />
-                                    Approve
+                                    {myStatus === 'APPROVED' && mySummary?.my_subjects_total ? 'Finalize Academic Stage' : 'Approve'}
                                   </button>
 
-                                  {req.faculty_status?.toUpperCase() !== 'REJECTED' && (
+                                  {myStatus !== 'APPROVED' && req.faculty_status?.toUpperCase() !== 'REJECTED' && (
                                     <button
                                       type="button"
                                       onClick={() => handleStartReject(req)}
@@ -1214,39 +1231,23 @@ export const FacultyDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 2: Payment Evidence Verification Queue (Section 4.2 & 13, Step 5) */}
+      {/* Tab 2: Payment Evidence Verification Queue */}
       {activeTab === 'payments' && (
         <div className="space-y-6">
-          <div className="p-4 rounded-2xl bg-purple-950/20 border border-purple-900/40 text-xs text-purple-300 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <ShieldAlert className="w-5 h-5 text-purple-400 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">Payment Evidence Verification Responsibility</p>
-                <p className="mt-0.5 leading-relaxed text-slate-300">
-                  Rule 4.2: Verify payment screenshots and UTR references submitted by your assigned students. Confirming a payment verifies only payment status and returns the request to Pending for separate academic review.
-                </p>
+          {commonQr && commonQr.is_active && commonQr.qr_image_url && (
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-slate-900/80 border border-slate-700/70 w-fit">
+              <img
+                src={commonQr.qr_image_url}
+                alt="Common Institutional QR"
+                className="w-12 h-12 rounded-lg bg-white p-1 object-contain"
+              />
+              <div className="text-[11px]">
+                <span className="text-[10px] font-bold uppercase text-emerald-400 block">Common QR (Read-Only)</span>
+                <p className="font-bold text-slate-200">{commonQr.title}</p>
+                <p className="font-mono text-blue-300">{commonQr.upi_id}</p>
               </div>
             </div>
-
-            {commonQr && commonQr.is_active && commonQr.qr_image_url ? (
-              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-900/90 border border-slate-700/70 flex-shrink-0">
-                <img
-                  src={commonQr.qr_image_url}
-                  alt="Common Institutional QR"
-                  className="w-12 h-12 rounded-lg bg-white p-1 object-contain"
-                />
-                <div className="text-[11px]">
-                  <span className="text-[10px] font-bold uppercase text-emerald-400 block">Common QR (Read-Only)</span>
-                  <p className="font-bold text-slate-200">{commonQr.title}</p>
-                  <p className="font-mono text-blue-300">{commonQr.upi_id}</p>
-                </div>
-              </div>
-            ) : (
-              <div className="px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-800 text-[11px] text-slate-400 flex-shrink-0">
-                Common Payment QR not yet configured by HOD.
-              </div>
-            )}
-          </div>
+          )}
 
           <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
             <div className="overflow-x-auto">
@@ -1321,18 +1322,9 @@ export const FacultyDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 3: Subject-Wise Attendance Management (Section 33.B & 33.C) */}
+      {/* Tab 3: Subject-Wise Attendance Management */}
       {activeTab === 'attendance' && (
         <div className="space-y-6">
-          <div className="p-4 rounded-2xl bg-blue-950/20 border border-blue-900/40 text-xs text-blue-300 flex items-start gap-3">
-            <Percent className="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">Subject-Wise Attendance Entry & Automatic Overall Calculation</p>
-              <p className="mt-0.5 leading-relaxed text-slate-300">
-                Section 33: Authorized subject faculty members enter attendance percentage or class counts for their assigned subjects. The institutional engine automatically calculates overall attendance across all required subjects once complete and validates against the {threshold}% threshold.
-              </p>
-            </div>
-          </div>
 
           {/* Search Bar & Subject Filter for Subject Tasks */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1364,12 +1356,15 @@ export const FacultyDashboard: React.FC = () => {
               )}
             </div>
 
-            <div className="flex items-center gap-2 text-[11px] font-mono">
+            <div className="flex items-center gap-2 text-[11px] font-mono flex-wrap">
               <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">
                 Pending: {allPendingSubjectTasks.length}
               </span>
               <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
                 Completed: {allCompletedSubjectTasks.length}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 font-bold">
+                Rejected: {allRejectedSubjectTasks.length}
               </span>
               <span className="px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-bold">
                 History: {teacherDecisions.length}
@@ -1417,7 +1412,26 @@ export const FacultyDashboard: React.FC = () => {
             )}
           </div>
 
-          {/* Section 1C: My Approval History (Grouped by Subject) */}
+          {/* Section 1C: Rejected Subject Tasks (Awaiting Resubmission / Payment) */}
+          <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <XCircle className="w-4 h-4 text-rose-400" />
+                <h3 className="text-sm font-bold text-slate-100">Rejected Subject Tasks (Awaiting Resubmission)</h3>
+              </div>
+              <span className="text-[11px] text-rose-300 font-mono font-bold">
+                {rejectedSubjectTasks.length} rejected
+              </span>
+            </div>
+
+            {renderGroupedSubjectTaskSection(
+              rejectedGroupedBySubject,
+              'rejected',
+              'No rejected subject tasks.'
+            )}
+          </div>
+
+          {/* Section 1D: My Approval History (Grouped by Subject) */}
           <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden">
             <div className="p-4 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1455,11 +1469,11 @@ export const FacultyDashboard: React.FC = () => {
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-900/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
                           <tr>
-                            <th className="p-4">Student</th>
-                            <th className="p-4">Subject</th>
-                            <th className="p-4">Decision</th>
+                            <th className="p-4">Student &amp; Request ID</th>
+                            <th className="p-4">Subject &amp; Faculty</th>
+                            <th className="p-4">Decision &amp; Task Status</th>
                             <th className="p-4">Attendance Recorded</th>
-                            <th className="p-4">Remarks</th>
+                            <th className="p-4">Reason / Remarks</th>
                             <th className="p-4 text-right">Decided At</th>
                           </tr>
                         </thead>
@@ -1467,8 +1481,12 @@ export const FacultyDashboard: React.FC = () => {
                           {grp.items.map((dec) => {
                             const parentReq = findParentRequest(dec.request_id);
                             const student = students.find((st) => st.id === parentReq?.student_id);
+                            const liveSub = mySubjectRecords.find((sr) => sr.id === dec.subject_record_id);
                             const isApprove = dec.decision === 'APPROVE';
                             const isReject = dec.decision === 'REJECT';
+                            const reasonLabel = dec.rejection_category
+                              ? formatRejectionCategoryLabel(dec.rejection_category)
+                              : null;
 
                             return (
                               <tr key={dec.id} className="hover:bg-slate-800/30 transition">
@@ -1477,10 +1495,18 @@ export const FacultyDashboard: React.FC = () => {
                                     {student?.full_name || parentReq?.student?.full_name || 'Student'}
                                   </p>
                                   <p className="font-mono text-slate-400 text-[11px]">
-                                    {student?.student_id || parentReq?.request_code || dec.request_id}
+                                    USN: {student?.student_id || 'N/A'}
+                                  </p>
+                                  <p className="font-mono text-blue-300 text-[10px]">
+                                    Req: {parentReq?.request_code || dec.request_id}
                                   </p>
                                 </td>
-                                <td className="p-4 font-semibold text-slate-200">{dec.subject_name}</td>
+                                <td className="p-4">
+                                  <p className="font-semibold text-slate-200">{dec.subject_name}</p>
+                                  <p className="text-[11px] text-indigo-400 mt-0.5">
+                                    {dec.faculty_name || user.full_name}
+                                  </p>
+                                </td>
                                 <td className="p-4">
                                   {isApprove ? (
                                     <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
@@ -1495,6 +1521,20 @@ export const FacultyDashboard: React.FC = () => {
                                       Correction Required
                                     </span>
                                   )}
+                                  {liveSub && (
+                                    <p className="text-[10px] text-slate-400 mt-1">
+                                      Task Status:{' '}
+                                      <span className="font-semibold text-slate-300">
+                                        {liveSub.approval_status === 'APPROVED'
+                                          ? 'Approved / Completed'
+                                          : liveSub.approval_status === 'REJECTED'
+                                          ? 'Rejected'
+                                          : liveSub.approval_status === 'CORRECTION_REQUIRED'
+                                          ? 'Correction Required'
+                                          : 'Pending'}
+                                      </span>
+                                    </p>
+                                  )}
                                 </td>
                                 <td className="p-4 font-mono text-slate-300">
                                   {typeof dec.attendance_percentage === 'number' ? `${dec.attendance_percentage}%` : '—'}
@@ -1504,7 +1544,14 @@ export const FacultyDashboard: React.FC = () => {
                                     </span>
                                   )}
                                 </td>
-                                <td className="p-4 text-slate-400 italic">{dec.remarks || '—'}</td>
+                                <td className="p-4 text-slate-400">
+                                  {reasonLabel && (
+                                    <span className="inline-block px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[10px] font-bold mr-1.5">
+                                      {reasonLabel}
+                                    </span>
+                                  )}
+                                  <span className="italic">{dec.remarks || '—'}</span>
+                                </td>
                                 <td className="p-4 text-right font-mono text-slate-400 text-[11px]">
                                   {new Date(dec.decided_at).toLocaleString()}
                                 </td>

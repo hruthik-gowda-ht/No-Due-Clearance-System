@@ -14,7 +14,7 @@ import {
   ClearanceItem,
   StudentAcademicRecord,
   RejectionHistoryItem,
-  UserProfile,
+  StudentTeacherOption,
   EligibleSubjectWithTeachers,
   SubjectTeacherSelection,
   formatRejectionCategoryLabel,
@@ -65,13 +65,16 @@ export const StudentDashboard: React.FC = () => {
 
   // Resubmission modal state
   const [showResubmitModal, setShowResubmitModal] = useState(false);
+  const [resubmitTargetAuthority, setResubmitTargetAuthority] = useState<
+    'faculty' | 'library' | 'accounts' | 'lab' | 'hod' | undefined
+  >(undefined);
   const [resubmitComments, setResubmitComments] = useState('');
   const [isResubmitting, setIsResubmitting] = useState(false);
   const [resubmitError, setResubmitError] = useState<string | null>(null);
 
   // Change Teacher modal state (allowed until first faculty review begins)
   const [showChangeTeacherModal, setShowChangeTeacherModal] = useState(false);
-  const [departmentTeachers, setDepartmentTeachers] = useState<UserProfile[]>([]);
+  const [departmentTeachers, setDepartmentTeachers] = useState<StudentTeacherOption[]>([]);
   const [eligibleSubjectEntries, setEligibleSubjectEntries] = useState<EligibleSubjectWithTeachers[]>([]);
   const [reassignSubjectTeacherMap, setReassignSubjectTeacherMap] = useState<Record<string, string>>({});
   const [selectedNewTeacherIds, setSelectedNewTeacherIds] = useState<string[]>([]);
@@ -124,14 +127,29 @@ export const StudentDashboard: React.FC = () => {
     }
   };
 
+  const openScopedResubmitModal = (
+    target?: 'faculty' | 'library' | 'accounts' | 'lab' | 'hod'
+  ) => {
+    setResubmitTargetAuthority(target);
+    setResubmitError(null);
+    setResubmitComments('');
+    setShowResubmitModal(true);
+  };
+
   const handleResubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeRequest || !user) return;
     try {
       setIsResubmitting(true);
       setResubmitError(null);
-      await api.resubmitRequest(activeRequest.id, user.id, resubmitComments);
+      await api.resubmitRequest(
+        activeRequest.id,
+        user.id,
+        resubmitComments,
+        resubmitTargetAuthority
+      );
       setShowResubmitModal(false);
+      setResubmitTargetAuthority(undefined);
       setResubmitComments('');
       await loadData();
     } catch (err: any) {
@@ -391,7 +409,7 @@ export const StudentDashboard: React.FC = () => {
                   )) && (
                   <button
                     type="button"
-                    onClick={() => setShowResubmitModal(true)}
+                    onClick={() => openScopedResubmitModal(undefined)}
                     className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow-lg shadow-amber-900/30 transition flex items-center gap-1.5 animate-pulse"
                   >
                     <RotateCcw className="w-4 h-4" />
@@ -865,7 +883,10 @@ export const StudentDashboard: React.FC = () => {
                       <StatusBadge status={item?.status || 'pending'} type="stage" size="sm" />
                     </div>
                     <p className="text-xs text-slate-400 leading-relaxed">
-                      {item?.remarks || 'Overdue books and library desk fine clearance.'}
+                      {item?.remarks ||
+                        (activeRequest.faculty_status !== 'APPROVED' && !item
+                          ? 'Routed automatically to Central Library once all required faculty subject approvals are completed.'
+                          : 'Overdue books and library desk fine clearance.')}
                     </p>
                     {item?.payment_required && (
                       <div className="mt-2">
@@ -914,6 +935,17 @@ export const StudentDashboard: React.FC = () => {
                       <span>Payment verified. Awaiting Central Library clearance sign-off.</span>
                     </div>
                   )}
+
+                  {!isPaymentReq && item?.status?.toUpperCase() === 'REJECTED' && (
+                    <button
+                      type="button"
+                      onClick={() => openScopedResubmitModal('library')}
+                      className="w-full py-2 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Resubmit Central Library Clearance
+                    </button>
+                  )}
                 </div>
               );
             })()}
@@ -938,7 +970,10 @@ export const StudentDashboard: React.FC = () => {
                       <StatusBadge status={item?.status || 'pending'} type="stage" size="sm" />
                     </div>
                     <p className="text-xs text-slate-400 leading-relaxed">
-                      {item?.remarks || 'Tuition fees, semester charges, and exam fee clearance.'}
+                      {item?.remarks ||
+                        (activeRequest.faculty_status !== 'APPROVED' && !item
+                          ? 'Routed automatically to Central Accounts once all required faculty subject approvals are completed.'
+                          : 'Tuition fees, semester charges, and exam fee clearance.')}
                     </p>
                     {item?.payment_required && (
                       <div className="mt-2">
@@ -987,6 +1022,17 @@ export const StudentDashboard: React.FC = () => {
                       <span>Payment verified. Awaiting Accounts clearance sign-off.</span>
                     </div>
                   )}
+
+                  {!isPaymentReq && item?.status?.toUpperCase() === 'REJECTED' && (
+                    <button
+                      type="button"
+                      onClick={() => openScopedResubmitModal('accounts')}
+                      className="w-full py-2 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Resubmit Central Accounts Clearance
+                    </button>
+                  )}
                 </div>
               );
             })()}
@@ -1011,7 +1057,10 @@ export const StudentDashboard: React.FC = () => {
                       <StatusBadge status={item?.status || 'pending'} type="stage" size="sm" />
                     </div>
                     <p className="text-xs text-slate-400 leading-relaxed">
-                      {item?.remarks || 'Hardware workstation, apparatus, and lab consumables clearance.'}
+                      {item?.remarks ||
+                        (activeRequest.faculty_status !== 'APPROVED' && !item
+                          ? 'Routed automatically to your department Laboratory desk once all required faculty subject approvals are completed.'
+                          : 'Hardware workstation, apparatus, and lab consumables clearance.')}
                     </p>
                     {item?.payment_required && (
                       <div className="mt-2">
@@ -1059,6 +1108,17 @@ export const StudentDashboard: React.FC = () => {
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
                       <span>Payment verified. Awaiting Lab final sign-off.</span>
                     </div>
+                  )}
+
+                  {!isPaymentReq && item?.status?.toUpperCase() === 'REJECTED' && (
+                    <button
+                      type="button"
+                      onClick={() => openScopedResubmitModal('lab')}
+                      className="w-full py-2 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Resubmit Lab Clearance
+                    </button>
                   )}
                 </div>
               );
@@ -1156,7 +1216,9 @@ export const StudentDashboard: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-slate-700 mb-4">
               <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
                 <RotateCcw className="w-4 h-4 text-amber-400" />
-                Resubmit Clearance Request
+                {resubmitTargetAuthority
+                  ? `Resubmit ${resubmitTargetAuthority.toUpperCase()} Clearance`
+                  : 'Resubmit Clearance Request'}
               </h3>
               <button
                 onClick={() => setShowResubmitModal(false)}
@@ -1294,7 +1356,7 @@ export const StudentDashboard: React.FC = () => {
                           <option value="">-- Select Teacher --</option>
                           {entry.teachers.map((t) => (
                             <option key={t.id} value={t.id}>
-                              {t.full_name} ({t.email})
+                              {t.designation ? `${t.full_name} (${t.designation})` : t.full_name}
                             </option>
                           ))}
                         </select>
@@ -1352,7 +1414,7 @@ export const StudentDashboard: React.FC = () => {
                                 <div>
                                   <p className="font-bold text-xs text-slate-100">{teacher.full_name}</p>
                                   <p className="text-[10px] text-blue-400">
-                                    {teacher.designation || 'Faculty Advisor'} • {teacher.email}
+                                    {teacher.designation || 'Faculty Advisor'}
                                   </p>
                                 </div>
                               </div>

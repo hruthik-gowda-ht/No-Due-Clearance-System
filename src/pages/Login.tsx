@@ -335,7 +335,9 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
       setLocalError('Passwords do not match. Please re-enter.');
       return;
     }
-    if (!staffRegDeptId) {
+    const isCentralStaffCat =
+      staffRegCategory === 'library_staff' || staffRegCategory === 'accounts_staff';
+    if (!isCentralStaffCat && !staffRegDeptId) {
       setLocalError('Please select your department.');
       return;
     }
@@ -363,7 +365,12 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
         password: staffRegPassword,
         confirmPassword: staffRegConfirmPassword,
         requestedRole: staffRegCategory,
-        departmentId: staffRegDeptId,
+        departmentId:
+          staffRegCategory === 'library_staff'
+            ? 'central-library'
+            : staffRegCategory === 'accounts_staff'
+            ? 'central-accounts'
+            : staffRegDeptId,
         designation: finalDesignation,
         academicYear: staffRegAcademicYear,
         subjects: subjectList,
@@ -1013,23 +1020,35 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1 uppercase tracking-wider">
-                    Department <span className="text-rose-400">*</span>
+                    Department / Institutional Unit <span className="text-rose-400">*</span>
                   </label>
-                  <div className="relative">
-                    <Building className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                    <select
-                      required
-                      value={staffRegDeptId}
-                      onChange={(e) => setStaffRegDeptId(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
-                    >
-                      {departments.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.code} — {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {staffRegCategory === 'library_staff' ? (
+                    <div className="px-3 py-2.5 rounded-xl bg-slate-900/80 border border-cyan-500/40 text-cyan-200 text-xs font-semibold flex items-center gap-2">
+                      <Building className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                      <span>Central Library (One Institutional Unit)</span>
+                    </div>
+                  ) : staffRegCategory === 'accounts_staff' ? (
+                    <div className="px-3 py-2.5 rounded-xl bg-slate-900/80 border border-emerald-500/40 text-emerald-200 text-xs font-semibold flex items-center gap-2">
+                      <Building className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                      <span>Central Accounts (One Institutional Unit)</span>
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <Building className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <select
+                        required
+                        value={staffRegDeptId}
+                        onChange={(e) => setStaffRegDeptId(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950/75 border border-slate-700/80 hover:border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-indigo-500"
+                      >
+                        {departments.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.code} — {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 <div>

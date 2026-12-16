@@ -10,6 +10,7 @@ import { api } from '../services/api';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 import { PasswordRequirements, PasswordInput } from '../components/PasswordRequirements';
 import { TeacherSubjectAssignmentsEditor } from '../components/TeacherSubjectAssignmentsEditor';
+import { TeacherAcademicAssignmentPanel } from '../components/TeacherAcademicAssignmentPanel';
 import {
   UserProfile,
   PaymentQrConfig,
@@ -57,6 +58,7 @@ import {
   Eye,
   Filter,
   Calendar,
+  Layers,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -80,8 +82,8 @@ export const AdminDashboard: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [dbError, setDbError] = useState<string | null>(null);
 
-  // Active Tab: users, verifications, requests, departments, provisioning, settings, qrs, audits
-  const [activeTab, setActiveTab] = useState<'users' | 'verifications' | 'requests' | 'departments' | 'provisioning' | 'settings' | 'qrs' | 'audits'>('users');
+  // Active Tab: users, verifications, teacher-assignments, requests, departments, provisioning, settings, qrs, audits
+  const [activeTab, setActiveTab] = useState<'users' | 'verifications' | 'teacher-assignments' | 'requests' | 'departments' | 'provisioning' | 'settings' | 'qrs' | 'audits'>('users');
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [assigningFacultyMap, setAssigningFacultyMap] = useState<Record<string, string>>({});
@@ -287,6 +289,16 @@ export const AdminDashboard: React.FC = () => {
       });
       return;
     }
+    if (
+      (staffRole === 'faculty' || staffRole === 'lab_staff' || staffRole === 'hod') &&
+      !staffDeptId
+    ) {
+      setNotificationMsg({
+        type: 'error',
+        text: 'Please select an academic department for Faculty, Laboratory Staff, or HOD.',
+      });
+      return;
+    }
     try {
       setIsProvisioningStaff(true);
       const parsedSubjects = Array.from(
@@ -297,7 +309,10 @@ export const AdminDashboard: React.FC = () => {
           fullName: staffName.trim(),
           email: staffEmail.trim(),
           role: staffRole,
-          departmentId: staffDeptId || undefined,
+          departmentId:
+            staffRole === 'library_staff' || staffRole === 'accounts_staff'
+              ? undefined
+              : staffDeptId || undefined,
           designation: staffDesignation.trim() || undefined,
           password: staffPassword,
           subjects: staffRole === 'faculty' ? parsedSubjects : undefined,
@@ -706,6 +721,19 @@ export const AdminDashboard: React.FC = () => {
           >
             <Building className="w-4 h-4" />
             Managed Departments ({departments.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('teacher-assignments')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+              activeTab === 'teacher-assignments'
+                ? 'bg-rose-600 text-white shadow-md'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            Teacher Subject &amp; Academic Assignment
           </button>
 
           <button
@@ -1772,20 +1800,31 @@ export const AdminDashboard: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-                  Assigned Department
+                  Assigned Department / Institutional Unit
                 </label>
-                <select
-                  value={staffDeptId}
-                  onChange={(e) => setStaffDeptId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-rose-500"
-                >
-                  <option value="">Central Administration / General</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.code} — {d.name}
-                    </option>
-                  ))}
-                </select>
+                {staffRole === 'library_staff' ? (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-cyan-500/40 text-cyan-200 text-xs font-semibold">
+                    Central Library (Single Institutional Queue Across All Departments)
+                  </div>
+                ) : staffRole === 'accounts_staff' ? (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-emerald-500/40 text-emerald-200 text-xs font-semibold">
+                    Central Accounts (Single Institutional Queue Across All Departments)
+                  </div>
+                ) : (
+                  <select
+                    value={staffDeptId}
+                    onChange={(e) => setStaffDeptId(e.target.value)}
+                    required={staffRole === 'faculty' || staffRole === 'lab_staff' || staffRole === 'hod'}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-rose-500"
+                  >
+                    <option value="">-- Select Academic Department --</option>
+                    {departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.code} — {d.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {staffRole === 'faculty' && (
@@ -1837,6 +1876,17 @@ export const AdminDashboard: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Teacher Subject & Academic Assignment (Admin-Controlled Faculty Mapping) */}
+      {activeTab === 'teacher-assignments' && (
+        <TeacherAcademicAssignmentPanel
+          adminId={user.id}
+          profiles={profiles}
+          departments={departments}
+          onDataChanged={loadData}
+          onNotify={setNotificationMsg}
+        />
       )}
 
       {/* Tab 2: Attendance Threshold Configuration (Section 7.2) */}

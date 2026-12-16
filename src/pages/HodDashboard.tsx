@@ -14,7 +14,6 @@ import { PaymentEvidenceModal } from '../components/PaymentEvidenceModal';
 import confetti from 'canvas-confetti';
 import {
   Building2,
-  ShieldCheck,
   CheckCircle2,
   Clock,
   AlertTriangle,
@@ -235,19 +234,9 @@ export const HodDashboard: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                {user.department} • Final Clearance Review & Verification Authority
+                {user.department} • Final Clearance Review &amp; Verification Authority
               </p>
             </div>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-purple-950/25 border border-purple-500/30 text-xs text-purple-200 max-w-sm shadow-inner backdrop-blur-md">
-            <p className="font-bold flex items-center gap-1.5 mb-0.5">
-              <ShieldCheck className="w-4 h-4 text-purple-400" />
-              Strict Precondition Enforcement
-            </p>
-            <p className="text-[11px] text-slate-300 leading-relaxed">
-              Rule 2.8: HOD final approval is blocked until all 4 clearances (Faculty, Library, Accounts, Lab) are 100% Approved.
-            </p>
           </div>
         </div>
 
@@ -655,15 +644,14 @@ export const HodDashboard: React.FC = () => {
                 <th className="p-4">Student</th>
                 <th className="p-4">Period</th>
                 <th className="p-4">4-Stage Prerequisite Status</th>
-                <th className="p-4">Overall Request Status</th>
-                <th className="p-4">Verification ID & Hall Ticket</th>
+                <th className="p-4">Verification ID &amp; Hall Ticket</th>
                 <th className="p-4 text-right">HOD Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
               {filteredRequests.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500">
+                  <td colSpan={5} className="p-8 text-center text-slate-500">
                     No requests found matching criteria.
                   </td>
                 </tr>
@@ -732,9 +720,6 @@ export const HodDashboard: React.FC = () => {
                             Lab: {req.lab_status}
                           </span>
                         </div>
-                      </td>
-                      <td className="p-4">
-                        <StatusBadge status={req.status} type="request" size="sm" />
                       </td>
                       <td className="p-4 font-mono">
                         {isCleared ? (

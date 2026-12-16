@@ -244,11 +244,14 @@ async function runTests() {
   const sub2 = subs.find((s) => s.faculty_id === t2.id);
 
   console.log('\n--- TEST GROUP 3: Faculty Independent Approve, Reject (Reason) & Resubmission ---');
-  // Downstream desks blocked prior to Faculty verification
-  const initItems = Engine.getRequestById(req.id).clearance_items;
-  const libItem0 = initItems.find((i) => i.authority === 'library');
-  await expectThrows('Library blocked before Faculty verification', async () => {
-    await api.processClearanceDecision({ itemId: libItem0.id, reviewerId: libStaff.id, decision: 'approve', remarks: 'Too early' });
+  // Downstream desks receive zero items & routing is blocked prior to Faculty verification
+  const initItems = Engine.getRequestById(req.id).clearance_items || [];
+  check('Zero department clearance items created prior to final Faculty approval',
+    initItems.length === 0 &&
+    !(await api.getLibraryClearanceData(libStaff.id)).items.some((i) => i.request_id === req.id)
+  );
+  await expectThrows('Routing to departments blocked before Faculty verification', async () => {
+    await api.routeRequestToDepartments(req.id, t1.id);
   });
 
   // Faculty 1 enters valid attendance and directly approves without rejection fields
@@ -280,8 +283,8 @@ async function runTests() {
   );
 
   await api.approveSubjectAttendance(sub2.id, t2.id);
-  const reqAfterFac = Engine.verifyFacultyApproval(req.id, t1.id, 'All subjects approved.');
-  check('Overall faculty stage approved cleanly and request moved to IN_REVIEW',
+  const reqAfterFac = Engine.getRequestById(req.id);
+  check('Overall faculty stage auto-approved cleanly and request moved to IN_REVIEW',
     reqAfterFac.faculty_status === 'APPROVED' && reqAfterFac.status === 'IN_REVIEW'
   );
 

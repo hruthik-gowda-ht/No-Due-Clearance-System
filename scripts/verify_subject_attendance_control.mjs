@@ -363,6 +363,10 @@ async function runTests() {
       (h) => h.request_id === req.id && h.subject_name === 'DBMS (SAC)' && h.rejection_category === 'no_assignment'
     )
   );
+  await expectThrows('Repeated reject on already-rejected DBMS blocked prior to resubmission', async () => {
+    await api.rejectSubjectAttendance(dbmsRec.id, teacher1.id, 'Duplicate rejection attempt', 'other');
+  });
+  await api.resubmitRequest(req.id, student.id, 'Submitted initial DBMS assignment');
   await api.rejectSubjectAttendance(
     dbmsRec.id,
     teacher1.id,
@@ -382,7 +386,8 @@ async function runTests() {
     Engine.verifyFacultyApproval(req.id, teacher2.id, 'Cannot approve while rejected');
   });
 
-  console.log('\n--- TEST GROUP 6: Re-enter Rejected DBMS, Direct Approve Remaining Subjects & Pass Gate ---');
+  console.log('\n--- TEST GROUP 6: Re-enter Rejected DBMS After Resubmission, Direct Approve Remaining Subjects & Pass Gate ---');
+  await api.resubmitRequest(req.id, student.id, 'Submitted DBMS viva documentation');
   await api.recordSubjectAttendance({
     subjectRecordId: dbmsRec.id,
     classesHeld: 40,
@@ -421,9 +426,11 @@ async function runTests() {
     finalAcad?.is_eligible === true
   );
 
-  const finalReq = Engine.verifyFacultyApproval(req.id, teacher2.id, 'All subjects entered, approved, and eligible.');
-  check('Overall academic clearance succeeds ONLY after all required subjects are approved & eligible',
-    finalReq.faculty_status === 'APPROVED'
+  const finalReq = Engine.getRequestById(req.id);
+  check('Overall academic clearance auto-completes ONLY after all required subjects are approved & eligible',
+    finalReq.faculty_status === 'APPROVED' &&
+    finalReq.status === 'IN_REVIEW' &&
+    (finalReq.clearance_items || []).length === 3
   );
 
   console.log(`\n====================================================================`);

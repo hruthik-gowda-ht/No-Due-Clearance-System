@@ -167,15 +167,32 @@ async function runTests() {
     })
   );
 
-  await expectError('Backend rejects assigning subject from different department (ME) to CSE teacher', () =>
-    api.assignTeacherSubject({
+  const meCatalogSub = Engine.createSubject({
+    code: 'BME501',
+    name: 'Thermodynamics (MS)',
+    departmentId: meDept.id,
+    departmentName: meDept.name,
+    semester: 5,
+    academicYear: '2026-2027',
+  });
+  await expectError('Non-Admin direct cross-branch assignment without Admin authorization is rejected', () =>
+    Engine.assignFacultyToSubject({
       facultyId: teacher1.id,
-      subjectName: 'Thermodynamics',
+      subjectId: meCatalogSub.id,
       semester: 5,
-      departmentId: meDept.id,
-      adminId: admin.id,
+      academicYear: '2026-2027',
     })
   );
+  const adminCrossAssign = await api.assignTeacherSubject({
+    facultyId: teacher1.id,
+    subjectName: 'Thermodynamics (MS)',
+    semester: 5,
+    departmentId: meDept.id,
+    academicYear: '2026-2027',
+    adminId: admin.id,
+  });
+  check('Admin can authorize cross-branch assignment cleanly when required', adminCrossAssign.department_id === meDept.id);
+  await api.removeTeacherSubjectAssignment({ assignmentId: adminCrossAssign.id, adminId: admin.id });
 
   const removedRes = await api.removeTeacherSubjectAssignment({
     assignmentId: addedDist.id,

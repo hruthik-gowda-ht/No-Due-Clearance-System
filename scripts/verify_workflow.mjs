@@ -289,8 +289,8 @@ for (const s of subList) {
     remarks: 'Approved by subject teacher',
   });
 }
-const verifiedReq = Engine.verifyFacultyApproval(studentRequest.id, faculty.id, 'Academic verification approved. Attendance 90%.');
-assert(verifiedReq.faculty_status === 'APPROVED', 'Faculty verification approved after meeting threshold');
+const verifiedReq = Engine.getRequestById(studentRequest.id);
+assert(verifiedReq.faculty_status === 'APPROVED', 'Faculty verification automatically approved after meeting threshold');
 assert(verifiedReq.status === 'IN_REVIEW', 'Request transitions to IN_REVIEW for departmental clearances');
 
 // ------------------------------------------------------------------------------

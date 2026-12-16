@@ -14,7 +14,9 @@ import { Login } from './pages/Login';
 import { StudentDashboard } from './pages/StudentDashboard';
 import { NewRequest } from './pages/NewRequest';
 import { FacultyDashboard } from './pages/FacultyDashboard';
-import { ClearanceDashboard } from './pages/ClearanceDashboard';
+import { LibraryDashboard } from './pages/LibraryDashboard';
+import { AccountsDashboard } from './pages/AccountsDashboard';
+import { LabDashboard } from './pages/LabDashboard';
 import { HodDashboard } from './pages/HodDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { PublicVerify } from './pages/PublicVerify';
@@ -255,12 +257,12 @@ export const App: React.FC = () => {
                     }
                   />
 
-                  {/* Protected Clearance Authorities Routes */}
+                  {/* Protected Independent Clearance Authorities Routes */}
                   <Route
                     path="/clearance/library"
                     element={
                       <ProtectedRoute allowedRoles={['library_staff']}>
-                        <ClearanceDashboard authority="library" />
+                        <LibraryDashboard />
                       </ProtectedRoute>
                     }
                   />
@@ -268,7 +270,7 @@ export const App: React.FC = () => {
                     path="/clearance/accounts"
                     element={
                       <ProtectedRoute allowedRoles={['accounts_staff']}>
-                        <ClearanceDashboard authority="accounts" />
+                        <AccountsDashboard />
                       </ProtectedRoute>
                     }
                   />
@@ -276,7 +278,7 @@ export const App: React.FC = () => {
                     path="/clearance/lab"
                     element={
                       <ProtectedRoute allowedRoles={['lab_staff']}>
-                        <ClearanceDashboard authority="lab" />
+                        <LabDashboard />
                       </ProtectedRoute>
                     }
                   />

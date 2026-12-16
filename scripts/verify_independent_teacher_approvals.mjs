@@ -53,12 +53,14 @@ async function runTests() {
   );
 
   const facultyDashSrc = fs.readFileSync(path.resolve('src/pages/FacultyDashboard.tsx'), 'utf-8');
-  check('FacultyDashboard separates Pending and Completed subject tasks + My Approval History',
+  check('FacultyDashboard separates Pending and Completed subject tasks + My Approval History and omits Overall Stage labels',
     facultyDashSrc.includes('Pending Subject Approval Tasks') &&
     facultyDashSrc.includes('Completed Subject Approvals') &&
     facultyDashSrc.includes('My Subject Approval History') &&
     facultyDashSrc.includes('My Approval Status') &&
-    facultyDashSrc.includes('Overall Academic Stage')
+    !facultyDashSrc.includes('Overall Stage:') &&
+    !facultyDashSrc.includes('Pending Faculty Review') &&
+    !facultyDashSrc.includes('Overall Academic Stage')
   );
 
   console.log('\n--- TEST GROUP 2: Provision 3 Subject Teachers & Student Request ---');
@@ -309,8 +311,8 @@ async function runTests() {
     t1StillApproved.teacherDecisions[0].faculty_id === teacher1.id
   );
 
-  const finalReq = Engine.verifyFacultyApproval(req.id, teacher1.id, 'All 3 subjects approved; completing Academic Verification.');
-  check('Overall Academic Verification completes ONLY after all 3 teachers approved',
+  const finalReq = Engine.getRequestById(req.id);
+  check('Overall Academic Verification auto-completes ONLY after all 3 teachers approved',
     finalReq.faculty_status === 'APPROVED' && finalReq.status === 'IN_REVIEW'
   );
 

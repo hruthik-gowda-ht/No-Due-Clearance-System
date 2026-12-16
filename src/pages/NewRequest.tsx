@@ -714,7 +714,7 @@ export const NewRequest: React.FC = () => {
                               </option>
                               {entry.teachers.map((t) => (
                                 <option key={t.id} value={t.id}>
-                                  {t.full_name} ({t.designation || 'Faculty'} • {t.email})
+                                  {t.designation ? `${t.full_name} (${t.designation})` : t.full_name}
                                 </option>
                               ))}
                             </select>
@@ -788,7 +788,11 @@ export const NewRequest: React.FC = () => {
                             teacher ? 'text-emerald-300' : 'text-amber-300'
                           }`}
                         >
-                          {teacher ? `${teacher.full_name} (${teacher.email})` : 'Pending teacher selection'}
+                          {teacher
+                            ? teacher.designation
+                              ? `${teacher.full_name} • ${teacher.designation}`
+                              : teacher.full_name
+                            : 'Pending teacher selection'}
                         </span>
                       </div>
                     );

@@ -374,7 +374,6 @@ async function run() {
     remarks: 'Verified in institutional account.',
   });
   await api.approveSubjectAttendance(subRec.id, facReplacement.id, 'Condoned subject attendance approved.');
-  await api.verifyFacultyApproval(req.id, facReplacement.id, 'Academic approved under condonation.');
   await api.updateCondonationRule(false, admin.id);
 
   // Clear Library, Accounts, Lab, and HOD final clearance

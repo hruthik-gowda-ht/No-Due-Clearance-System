@@ -41,7 +41,11 @@ import {
   StageStatus,
   SubjectTeacherSelection,
   EligibleSubjectWithTeachers,
+  StudentTeacherOption,
   TeacherSubjectInput,
+  ClearanceDecisionRecord,
+  CENTRAL_LIBRARY_UNIT,
+  CENTRAL_ACCOUNTS_UNIT,
   getAuditActivityCategory,
   formatAuditActionLabel,
 } from '../types/database';
@@ -65,6 +69,7 @@ export const STORAGE_KEYS = {
   COMMON_PAYMENT_QR: 'cit_v2_common_payment_qr',
   REQUESTS: 'cit_v2_requests',
   CLEARANCE_ITEMS: 'cit_v2_clearance_items',
+  CLEARANCE_DECISIONS: 'cit_v2_clearance_decisions',
   PAYMENTS: 'cit_v2_payment_submissions',
   REJECTIONS: 'cit_v2_rejection_history',
   RESUBMISSIONS: 'cit_v2_resubmissions',
@@ -345,6 +350,7 @@ export function initializeEngine(): void {
   if (!hasKey(STORAGE_KEYS.PAYMENT_QRS)) set(STORAGE_KEYS.PAYMENT_QRS, SEED_PAYMENT_QRS);
   if (!hasKey(STORAGE_KEYS.ACADEMIC_RECORDS)) set(STORAGE_KEYS.ACADEMIC_RECORDS, SEED_ACADEMIC_RECORDS);
   if (!hasKey(STORAGE_KEYS.CLEARANCE_ITEMS)) set(STORAGE_KEYS.CLEARANCE_ITEMS, SEED_CLEARANCE_ITEMS);
+  if (!hasKey(STORAGE_KEYS.CLEARANCE_DECISIONS)) set(STORAGE_KEYS.CLEARANCE_DECISIONS, []);
   if (!hasKey(STORAGE_KEYS.PAYMENTS)) set(STORAGE_KEYS.PAYMENTS, SEED_PAYMENTS);
   if (!hasKey(STORAGE_KEYS.REJECTIONS)) set(STORAGE_KEYS.REJECTIONS, SEED_REJECTIONS);
   if (!hasKey(STORAGE_KEYS.RESUBMISSIONS)) set(STORAGE_KEYS.RESUBMISSIONS, []);
@@ -359,6 +365,19 @@ initializeEngine();
 // ------------------------------------------------------------------------------
 
 let requestCounter = 125;
+const activeDecisionLocks = new Set<string>();
+
+function withDecisionLock<T>(lockKey: string, fn: () => T): T {
+  if (activeDecisionLocks.has(lockKey)) {
+    throw new Error('Decision Blocked: Another decision for this task is currently in progress. Please try again.');
+  }
+  activeDecisionLocks.add(lockKey);
+  try {
+    return fn();
+  } finally {
+    activeDecisionLocks.delete(lockKey);
+  }
+}
 
 export const Engine = {
   // Profiles & Auth
@@ -878,16 +897,32 @@ export const Engine = {
       throw new Error(`An account with email ${cleanEmail} already exists.`);
     }
 
+    const isCentralLibrary = params.requestedRole === 'library_staff';
+    const isCentralAccounts = params.requestedRole === 'accounts_staff';
     const depts = this.getDepartments();
-    const dept = depts.find(
-      (d) =>
-        d.id.toLowerCase() === params.departmentId.toLowerCase() ||
-        d.code.toLowerCase() === params.departmentId.toLowerCase() ||
-        d.name.toLowerCase() === params.departmentId.toLowerCase()
-    );
-    if (!dept) {
+    const matchedDept =
+      isCentralLibrary || isCentralAccounts
+        ? undefined
+        : depts.find(
+            (d) =>
+              d.id.toLowerCase() === (params.departmentId || '').toLowerCase() ||
+              d.code.toLowerCase() === (params.departmentId || '').toLowerCase() ||
+              d.name.toLowerCase() === (params.departmentId || '').toLowerCase()
+          );
+    if (!isCentralLibrary && !isCentralAccounts && !matchedDept) {
       throw new Error('Invalid department selected from institutional registry.');
     }
+
+    const assignedDeptId = isCentralLibrary
+      ? CENTRAL_LIBRARY_UNIT.id
+      : isCentralAccounts
+      ? CENTRAL_ACCOUNTS_UNIT.id
+      : matchedDept!.id;
+    const assignedDeptName = isCentralLibrary
+      ? CENTRAL_LIBRARY_UNIT.name
+      : isCentralAccounts
+      ? CENTRAL_ACCOUNTS_UNIT.name
+      : matchedDept!.name;
 
     if (!params.designation || !params.designation.trim()) {
       throw new Error('Official designation is required.');
@@ -914,8 +949,8 @@ export const Engine = {
       full_name: params.fullName.trim(),
       email: cleanEmail,
       staff_id: cleanStaffId,
-      department: dept.name,
-      department_id: dept.id,
+      department: assignedDeptName,
+      department_id: assignedDeptId,
       designation: params.designation.trim(),
       academic_year: params.academicYear || '2026-2027',
       subjects: fallbackSubjects,
@@ -948,8 +983,8 @@ export const Engine = {
       staff_name: newStaff.full_name,
       staff_email: newStaff.email,
       requested_role: params.requestedRole,
-      department_id: dept.id,
-      department_name: dept.name,
+      department_id: assignedDeptId,
+      department_name: assignedDeptName,
       designation: newStaff.designation || '',
       subjects: newStaff.subjects,
       subject_assignments: newStaff.subject_assignments,
@@ -984,7 +1019,7 @@ export const Engine = {
         email: cleanEmail,
         role: params.requestedRole,
         requested_role: params.requestedRole,
-        department: dept.name,
+        department: assignedDeptName,
         designation: newStaff.designation,
         responsibilities: newStaff.responsibilities,
         created_at: newStaff.created_at,
@@ -997,8 +1032,8 @@ export const Engine = {
       {
         userName: newStaff.full_name,
         userIdentifier: cleanStaffId,
-        department: dept.name,
-        summary: `Staff self-registered: ${newStaff.full_name} (${cleanStaffId}, ${params.requestedRole}) in ${dept.name}`,
+        department: assignedDeptName,
+        summary: `Staff self-registered: ${newStaff.full_name} (${cleanStaffId}, ${params.requestedRole}) in ${assignedDeptName}`,
       }
     );
 
@@ -1038,8 +1073,23 @@ export const Engine = {
 
     assertPasswordPolicy(params.password || '');
 
+    const isCentralLibrary = params.role === 'library_staff';
+    const isCentralAccounts = params.role === 'accounts_staff';
     const depts = this.getDepartments();
-    const dept = params.departmentId ? depts.find((d) => d.id === params.departmentId) : undefined;
+    const dept =
+      !isCentralLibrary && !isCentralAccounts && params.departmentId
+        ? depts.find((d) => d.id === params.departmentId)
+        : undefined;
+    const provDeptId = isCentralLibrary
+      ? CENTRAL_LIBRARY_UNIT.id
+      : isCentralAccounts
+      ? CENTRAL_ACCOUNTS_UNIT.id
+      : dept?.id;
+    const provDeptName = isCentralLibrary
+      ? CENTRAL_LIBRARY_UNIT.name
+      : isCentralAccounts
+      ? CENTRAL_ACCOUNTS_UNIT.name
+      : (dept?.name || 'Central Institutional Administration');
 
     const defaultDesignation = 
       params.role === 'faculty' ? 'Assistant Professor' :
@@ -1070,8 +1120,8 @@ export const Engine = {
       email: cleanEmail,
       staff_id: `CIT-${params.role.substring(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`,
       designation: params.designation?.trim() || defaultDesignation,
-      department: dept?.name || 'Central Institutional Administration',
-      department_id: dept?.id,
+      department: provDeptName,
+      department_id: provDeptId,
       subjects: provSubjects,
       subject_assignments: normalizedTeaching,
       semester: normalizedTeaching[0]?.semester ?? params.semester,
@@ -1536,6 +1586,13 @@ export const Engine = {
     staff.verified_at = new Date().toISOString();
     staff.verified_by = admin.id;
     if (params.role) staff.role = params.role;
+    if (staff.role === 'library_staff') {
+      staff.department = CENTRAL_LIBRARY_UNIT.name;
+      staff.department_id = CENTRAL_LIBRARY_UNIT.id;
+    } else if (staff.role === 'accounts_staff') {
+      staff.department = CENTRAL_ACCOUNTS_UNIT.name;
+      staff.department_id = CENTRAL_ACCOUNTS_UNIT.id;
+    }
     if (params.designation) staff.designation = params.designation.trim();
     if (params.responsibilities) staff.responsibilities = params.responsibilities;
     if (params.subjectAssignments !== undefined) {
@@ -1711,7 +1768,13 @@ export const Engine = {
       semester: staff.semester,
     };
 
-    if (params.departmentId) {
+    if (staff.role === 'library_staff') {
+      staff.department = CENTRAL_LIBRARY_UNIT.name;
+      staff.department_id = CENTRAL_LIBRARY_UNIT.id;
+    } else if (staff.role === 'accounts_staff') {
+      staff.department = CENTRAL_ACCOUNTS_UNIT.name;
+      staff.department_id = CENTRAL_ACCOUNTS_UNIT.id;
+    } else if (params.departmentId) {
       const dept = this.getDepartments().find((d) => d.id === params.departmentId);
       if (dept) {
         staff.department = dept.name;
@@ -2152,11 +2215,88 @@ export const Engine = {
     return result;
   },
 
+  sanitizeTeacherForStudent(profile: UserProfile): StudentTeacherOption {
+    return {
+      id: profile.id,
+      role: 'faculty',
+      full_name: profile.full_name,
+      designation: profile.designation || undefined,
+      department: profile.department,
+      department_id: profile.department_id,
+      is_active: profile.is_active === true,
+      is_verified: profile.is_verified !== false,
+      verification_status: profile.verification_status || 'VERIFIED',
+    };
+  },
+
+  hasActiveTeacherAssignmentForDepartment(
+    facultyId: string,
+    deptIdOrName?: string,
+    subjectName?: string,
+    period?: { academic_year?: string; semester?: number }
+  ): boolean {
+    if (!deptIdOrName) return false;
+    const allAssignments = this.getStaffSubjectAssignments(facultyId, undefined, true);
+    return allAssignments.some((ssa) => {
+      if (
+        !this.isDepartmentMatch(ssa.department_id, deptIdOrName) &&
+        !(ssa.department_name && this.isDepartmentMatch(ssa.department_name, deptIdOrName))
+      ) {
+        return false;
+      }
+      if (subjectName && ssa.subject_name.toLowerCase() !== subjectName.trim().toLowerCase()) {
+        return false;
+      }
+      if (period?.semester && ssa.semester !== period.semester) return false;
+      if (period?.academic_year && ssa.academic_year && ssa.academic_year !== period.academic_year) {
+        return false;
+      }
+      return true;
+    });
+  },
+
+  isFacultyAuthorizedForStudentScope(
+    faculty: UserProfile,
+    deptIdOrName?: string,
+    subjectName?: string,
+    req?: NoDueRequest
+  ): boolean {
+    if (!deptIdOrName) return false;
+    if (this.isDepartmentMatch(faculty.department_id || faculty.department, deptIdOrName)) {
+      return true;
+    }
+    if (
+      this.hasActiveTeacherAssignmentForDepartment(
+        faculty.id,
+        deptIdOrName,
+        subjectName,
+        req ? { academic_year: req.academic_year, semester: req.semester } : undefined
+      )
+    ) {
+      return true;
+    }
+    if (req) {
+      const existingSubs = this.getSubjectAttendanceForStudent(req.student_id, req.id);
+      if (
+        existingSubs.some(
+          (s) =>
+            s.faculty_id === faculty.id &&
+            (!subjectName || s.subject_name.toLowerCase() === subjectName.trim().toLowerCase())
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  },
+
   normalizeTeacherSubjectInputs(params: {
     subjectAssignments?: TeacherSubjectInput[];
     subjects?: string[] | string;
     semester?: number;
     academicYear?: string;
+    departmentId?: string;
+    departmentName?: string;
     rejectOnDuplicates?: boolean;
   }): TeacherSubjectInput[] {
     const entries: TeacherSubjectInput[] = [];
@@ -2171,7 +2311,14 @@ export const Engine = {
         throw new Error(`Please specify a valid semester (1–8) for subject "${cleanName}".`);
       }
       const yr = (item.academic_year || defaultYear).trim() || '2026-2027';
-      const dedupeKey = `${cleanName.toLowerCase()}::${sem}::${yr}`;
+      const resolvedDeptId = item.department_id || params.departmentId;
+      const resolvedDeptName = item.department_name || params.departmentName;
+      const canonicalDept = resolvedDeptId
+        ? (this.getDepartmentCanonicalId(resolvedDeptId) || resolvedDeptId.trim().toLowerCase())
+        : (resolvedDeptName
+            ? (this.getDepartmentCanonicalId(resolvedDeptName) || resolvedDeptName.trim().toLowerCase())
+            : 'default');
+      const dedupeKey = `${canonicalDept}::${cleanName.toLowerCase()}::${sem}::${yr}`;
       if (seen.has(dedupeKey)) {
         if (params.rejectOnDuplicates) {
           throw new Error(`Duplicate subject assignment rejected: "${cleanName}" (Semester ${sem}) is listed multiple times.`);
@@ -2183,6 +2330,8 @@ export const Engine = {
         subject_id: item.subject_id,
         subject_code: item.subject_code,
         subject_name: cleanName,
+        department_id: resolvedDeptId,
+        department_name: resolvedDeptName,
         semester: sem,
         academic_year: yr,
       });
@@ -2196,6 +2345,8 @@ export const Engine = {
       this.parseFacultySubjectNames(params.subjects).forEach((subName) => {
         pushEntry({
           subject_name: subName,
+          department_id: params.departmentId,
+          department_name: params.departmentName,
           semester: params.semester!,
           academic_year: defaultYear,
         });
@@ -2223,6 +2374,14 @@ export const Engine = {
       return;
     }
 
+    const depts = this.getDepartments();
+    const defaultDept = depts.find((d) =>
+      this.isDepartmentMatch(d.id, faculty.department_id || faculty.department) ||
+      this.isDepartmentMatch(d.name, faculty.department)
+    );
+    const defaultDeptId = defaultDept?.id || faculty.department_id || faculty.department;
+    const defaultDeptName = defaultDept?.name || faculty.department;
+
     const normalizedEntries = this.normalizeTeacherSubjectInputs({
       subjectAssignments:
         faculty.subject_assignments && faculty.subject_assignments.length > 0
@@ -2231,37 +2390,41 @@ export const Engine = {
       subjects: faculty.subjects,
       semester: faculty.semester,
       academicYear: faculty.academic_year || '2026-2027',
+      departmentId: defaultDeptId,
+      departmentName: defaultDeptName,
       rejectOnDuplicates: false,
     });
     if (normalizedEntries.length === 0) return;
 
-    const depts = this.getDepartments();
-    const dept = depts.find((d) =>
-      this.isDepartmentMatch(d.id, faculty.department_id || faculty.department) ||
-      this.isDepartmentMatch(d.name, faculty.department)
-    );
-    const deptId = dept?.id || faculty.department_id || faculty.department;
-    const deptName = dept?.name || faculty.department;
-
     normalizedEntries.forEach((entry, idx) => {
       const sem = entry.semester;
       const acadYr = entry.academic_year || faculty.academic_year || '2026-2027';
+      const resolvedDept =
+        depts.find(
+          (d) =>
+            (entry.department_id && this.isDepartmentMatch(d.id, entry.department_id)) ||
+            (entry.department_name && this.isDepartmentMatch(d.name, entry.department_name))
+        ) || defaultDept;
+      const targetDeptId = resolvedDept?.id || entry.department_id || defaultDeptId;
+      const targetDeptName = resolvedDept?.name || entry.department_name || defaultDeptName;
+
       let subject = subjects.find(
         (s) =>
           (entry.subject_id && s.id === entry.subject_id) ||
-          ((this.isDepartmentMatch(deptId, s.department_id) || this.isDepartmentMatch(deptName, s.department_name)) &&
+          ((this.isDepartmentMatch(targetDeptId, s.department_id) ||
+            this.isDepartmentMatch(targetDeptName, s.department_name)) &&
             s.semester === sem &&
             s.academic_year === acadYr &&
             s.name.toLowerCase() === entry.subject_name.toLowerCase())
       );
       if (!subject) {
-        const cleanCodePrefix = (dept?.code || deptName.substring(0, 3)).toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const cleanCodePrefix = (resolvedDept?.code || targetDeptName.substring(0, 3)).toUpperCase().replace(/[^A-Z0-9]/g, '');
         subject = {
           id: entry.subject_id || `sub-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
           code: entry.subject_code || `${cleanCodePrefix}${sem}0${idx + 1}`,
           name: entry.subject_name,
-          department_id: deptId,
-          department_name: deptName,
+          department_id: targetDeptId,
+          department_name: targetDeptName,
           semester: sem,
           academic_year: acadYr,
           credits: 4,
@@ -2274,6 +2437,7 @@ export const Engine = {
       const existingIdx = assignments.findIndex(
         (a) =>
           a.faculty_id === faculty.id &&
+          this.isDepartmentMatch(a.department_id, targetDeptId) &&
           (a.subject_id === subject!.id || a.subject_name.toLowerCase() === subject!.name.toLowerCase()) &&
           a.semester === sem &&
           a.academic_year === acadYr
@@ -2287,6 +2451,7 @@ export const Engine = {
           subject_code: subject.code,
           subject_name: subject.name,
           department_id: subject.department_id,
+          department_name: subject.department_name,
           semester: sem,
           academic_year: acadYr,
           is_active: true,
@@ -2356,22 +2521,37 @@ export const Engine = {
   getTeacherAssignedSubjects(facultyId: string): StaffSubjectAssignment[] {
     const faculty = this.getProfileById(facultyId);
     if (!faculty) return [];
-    const assignments = this.getStaffSubjectAssignments(facultyId, undefined, true);
-    if (assignments.length > 0) {
-      return [...assignments].sort(
-        (a, b) => a.semester - b.semester || a.subject_name.localeCompare(b.subject_name)
-      );
+    const depts = this.getDepartments();
+    const resolveDeptName = (idOrName?: string) => {
+      if (!idOrName) return faculty.department;
+      const d = depts.find((item) => this.isDepartmentMatch(item.id, idOrName) || this.isDepartmentMatch(item.name, idOrName));
+      return d?.name || idOrName;
+    };
+    const allHistory = this.getStaffSubjectAssignments(facultyId, undefined, false);
+    const activeAssignments = allHistory.filter((a) => a.is_active !== false);
+    if (activeAssignments.length > 0 || allHistory.length > 0 || faculty.subject_assignments !== undefined) {
+      return [...activeAssignments]
+        .map((a) => ({
+          ...a,
+          department_name: a.department_name || resolveDeptName(a.department_id),
+        }))
+        .sort(
+          (a, b) =>
+            (a.department_name || '').localeCompare(b.department_name || '') ||
+            a.semester - b.semester ||
+            a.subject_name.localeCompare(b.subject_name)
+        );
     }
 
-    // Fallback for verified or pending faculty profiles before catalog sync
+    if (faculty.is_verified === false || faculty.verification_status !== 'VERIFIED' || !faculty.is_active) {
+      return [];
+    }
     const normalized = this.normalizeTeacherSubjectInputs({
-      subjectAssignments:
-        faculty.subject_assignments && faculty.subject_assignments.length > 0
-          ? faculty.subject_assignments
-          : undefined,
       subjects: faculty.subjects,
       semester: faculty.semester,
       academicYear: faculty.academic_year || '2026-2027',
+      departmentId: faculty.department_id || faculty.department,
+      departmentName: faculty.department,
       rejectOnDuplicates: false,
     });
     return normalized
@@ -2382,10 +2562,11 @@ export const Engine = {
         subject_id: entry.subject_id || `sub-prof-${entry.semester}-${entry.subject_name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
         subject_code: entry.subject_code || `SUB-${entry.semester}0${idx + 1}`,
         subject_name: entry.subject_name,
-        department_id: faculty.department_id || faculty.department,
+        department_id: entry.department_id || faculty.department_id || faculty.department,
+        department_name: entry.department_name || faculty.department,
         semester: entry.semester,
         academic_year: entry.academic_year || '2026-2027',
-        is_active: faculty.is_active !== false && faculty.is_verified !== false && faculty.verification_status === 'VERIFIED',
+        is_active: true,
         created_at: faculty.created_at,
       }))
       .sort((a, b) => a.semester - b.semester || a.subject_name.localeCompare(b.subject_name));
@@ -2396,6 +2577,8 @@ export const Engine = {
     subjectId: string;
     semester?: number;
     academicYear?: string;
+    allowCrossBranch?: boolean;
+    adminId?: string;
   }): StaffSubjectAssignment {
     const faculty = this.getProfileById(params.facultyId);
     if (!faculty || faculty.role !== 'faculty') throw new Error('Faculty profile not found.');
@@ -2407,8 +2590,11 @@ export const Engine = {
     const subject = subjects.find((s) => s.id === params.subjectId);
     if (!subject) throw new Error('Subject not found.');
 
-    if (!this.isDepartmentMatch(faculty.department_id || faculty.department, subject.department_id || subject.department_name)) {
-      throw new Error('Department mismatch: Faculty member cannot be assigned to a subject outside their department.');
+    if (
+      !params.allowCrossBranch &&
+      !this.isDepartmentMatch(faculty.department_id || faculty.department, subject.department_id || subject.department_name)
+    ) {
+      throw new Error('Department mismatch: Faculty member cannot be assigned to a subject outside their home branch without Administrator authorization.');
     }
 
     const targetSemester = params.semester || subject.semester;
@@ -2421,6 +2607,7 @@ export const Engine = {
     const existing = assignments.find(
       (a) =>
         a.faculty_id === params.facultyId &&
+        this.isDepartmentMatch(a.department_id, subject.department_id) &&
         (a.subject_id === params.subjectId || a.subject_name.toLowerCase() === subject.name.toLowerCase()) &&
         a.semester === targetSemester &&
         a.academic_year === targetYear &&
@@ -2428,10 +2615,11 @@ export const Engine = {
     );
     if (existing) {
       throw new Error(
-        `Duplicate assignment rejected: ${faculty.full_name} is already assigned to ${subject.name} (Semester ${targetSemester}).`
+        `Duplicate assignment rejected: ${faculty.full_name} is already assigned to ${subject.name} (${subject.department_name}, Semester ${targetSemester}, ${targetYear}).`
       );
     }
 
+    const now = new Date().toISOString();
     const assignment: StaffSubjectAssignment = {
       id: `ssa-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       faculty_id: faculty.id,
@@ -2440,19 +2628,24 @@ export const Engine = {
       subject_code: subject.code,
       subject_name: subject.name,
       department_id: subject.department_id,
+      department_name: subject.department_name,
       semester: targetSemester,
       academic_year: targetYear,
       is_active: true,
-      created_at: new Date().toISOString(),
+      assigned_by: params.adminId,
+      created_at: now,
+      updated_at: now,
     };
     assignments.push(assignment);
     set(STORAGE_KEYS.STAFF_SUBJECT_ASSIGNMENTS, assignments);
 
-    // Sync profile subject_assignments & subjects across semesters
+    // Sync profile subject_assignments & subjects across semesters & branches
     const currentAssigns = this.getTeacherAssignedSubjects(faculty.id).map((a) => ({
       subject_id: a.subject_id,
       subject_code: a.subject_code,
       subject_name: a.subject_name,
+      department_id: a.department_id,
+      department_name: a.department_name,
       semester: a.semester,
       academic_year: a.academic_year,
     }));
@@ -2499,21 +2692,35 @@ export const Engine = {
       throw new Error('Valid semester (1–8) is required.');
     }
 
-    if (
-      params.departmentId &&
-      !this.isDepartmentMatch(faculty.department_id || faculty.department, params.departmentId)
-    ) {
-      throw new Error('Department mismatch: Cannot assign subject from another department to this teacher.');
+    const depts = this.getDepartments();
+    const targetDeptLookup = params.departmentId || faculty.department_id || faculty.department;
+    const deptObj = depts.find(
+      (d) =>
+        this.isDepartmentMatch(d.id, targetDeptLookup) ||
+        this.isDepartmentMatch(d.name, targetDeptLookup) ||
+        this.isDepartmentMatch(d.code, targetDeptLookup)
+    );
+    if (params.departmentId && !deptObj) {
+      throw new Error('Selected department / branch not found.');
     }
+    const deptId = deptObj?.id || faculty.department_id || faculty.department;
+    const deptName = deptObj?.name || faculty.department;
 
-    const targetYear = params.academicYear || faculty.academic_year || '2026-2027';
+    const targetYear = (params.academicYear || faculty.academic_year || '2026-2027').trim() || '2026-2027';
     let targetSubjectId = params.subjectId;
-    if (!targetSubjectId) {
-      const deptObj = this.getDepartments().find((d) =>
-        this.isDepartmentMatch(d.id, faculty.department_id || faculty.department)
-      );
-      const deptId = deptObj?.id || faculty.department_id || faculty.department;
-      const deptName = deptObj?.name || faculty.department;
+    if (targetSubjectId) {
+      const existingSubs = get<Subject[]>(STORAGE_KEYS.SUBJECTS, []);
+      const existingById = existingSubs.find((s) => s.id === targetSubjectId);
+      if (!existingById) {
+        throw new Error('Selected subject catalog entry not found.');
+      }
+      if (
+        params.departmentId &&
+        !this.isDepartmentMatch(existingById.department_id || existingById.department_name, deptId)
+      ) {
+        throw new Error(`Subject "${existingById.name}" belongs to ${existingById.department_name}, not ${deptName}.`);
+      }
+    } else {
       const existingSubs = get<Subject[]>(STORAGE_KEYS.SUBJECTS, []);
       let subj = existingSubs.find(
         (s) =>
@@ -2526,7 +2733,7 @@ export const Engine = {
         const prefix = (deptObj?.code || deptName.substring(0, 3)).toUpperCase().replace(/[^A-Z0-9]/g, '');
         subj = {
           id: `sub-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-          code: params.subjectCode || `${prefix}${params.semester}0${existingSubs.length + 1}`,
+          code: (params.subjectCode || `${prefix}${params.semester}0${existingSubs.length + 1}`).trim(),
           name: cleanName,
           department_id: deptId,
           department_name: deptName,
@@ -2547,6 +2754,8 @@ export const Engine = {
       subjectId: targetSubjectId,
       semester: params.semester,
       academicYear: targetYear,
+      allowCrossBranch: true,
+      adminId: admin.id,
     });
 
     this.logAudit(
@@ -2559,13 +2768,173 @@ export const Engine = {
       {
         faculty_id: faculty.id,
         faculty_name: faculty.full_name,
+        subject_id: created.subject_id,
+        subject_code: created.subject_code,
         subject_name: created.subject_name,
+        department_id: created.department_id,
+        department_name: created.department_name || deptName,
         semester: created.semester,
         academic_year: created.academic_year,
+        cross_branch_authorized: !this.isDepartmentMatch(faculty.department_id || faculty.department, created.department_id),
+      },
+      {
+        department: created.department_name || deptName,
+        summary: `Assigned ${faculty.full_name} to ${created.subject_name} (${created.department_name || deptName}, Sem ${created.semester}, ${created.academic_year})`,
       }
     );
 
     return created;
+  },
+
+  saveTeacherSubjectAssignmentsBatch(params: {
+    facultyId: string;
+    departmentId: string;
+    academicYear: string;
+    semester: number;
+    subjects: { subjectId?: string; subjectCode?: string; subjectName: string }[];
+    adminId: string;
+  }): StaffSubjectAssignment[] {
+    const admin = this.getProfileById(params.adminId);
+    if (!admin || admin.role !== 'admin') {
+      throw new Error('Unauthorized: Only administrators can assign subjects to teachers.');
+    }
+    const faculty = this.getProfileById(params.facultyId);
+    if (!faculty || faculty.role !== 'faculty') {
+      throw new Error('Selected user is not an active faculty member.');
+    }
+    if (!faculty.is_active || faculty.is_verified === false || faculty.verification_status !== 'VERIFIED') {
+      throw new Error('Only active, Admin-verified teachers can receive subject assignments.');
+    }
+    if (!params.departmentId) {
+      throw new Error('Department / Branch selection is required.');
+    }
+    if (!Number.isInteger(params.semester) || params.semester < 1 || params.semester > 8) {
+      throw new Error('Valid semester (1–8) is required.');
+    }
+    const cleanYear = (params.academicYear || '').trim();
+    if (!cleanYear) {
+      throw new Error('Academic Year selection is required.');
+    }
+    if (!Array.isArray(params.subjects) || params.subjects.length === 0) {
+      throw new Error('Please select or enter at least one subject to assign.');
+    }
+
+    const existingForTeacher = this.getStaffSubjectAssignments(faculty.id, undefined, true);
+    const batchSeen = new Set<string>();
+    const normalizedItems = params.subjects.map((item) => {
+      const cleanName = (item.subjectName || '').trim();
+      if (!cleanName && !item.subjectId) {
+        throw new Error('Every subject entry requires a valid name or subject ID.');
+      }
+      const key = `${cleanName.toLowerCase()}::${item.subjectId || ''}`;
+      if (batchSeen.has(cleanName.toLowerCase()) || (item.subjectId && batchSeen.has(key))) {
+        throw new Error(`Duplicate subject in selection: "${cleanName}" cannot be assigned twice for the same branch and semester.`);
+      }
+      batchSeen.add(cleanName.toLowerCase());
+      if (item.subjectId) batchSeen.add(key);
+
+      const alreadyActive = existingForTeacher.some(
+        (a) =>
+          this.isDepartmentMatch(a.department_id, params.departmentId) &&
+          a.semester === params.semester &&
+          a.academic_year === cleanYear &&
+          ((item.subjectId && a.subject_id === item.subjectId) ||
+            (cleanName && a.subject_name.toLowerCase() === cleanName.toLowerCase()))
+      );
+      if (alreadyActive) {
+        throw new Error(
+          `Duplicate assignment rejected: ${faculty.full_name} already has an active assignment for "${cleanName}" in this branch, semester, and academic year.`
+        );
+      }
+
+      return {
+        subjectId: item.subjectId,
+        subjectCode: item.subjectCode?.trim() || undefined,
+        subjectName: cleanName,
+      };
+    });
+
+    const created: StaffSubjectAssignment[] = [];
+    for (const item of normalizedItems) {
+      created.push(
+        this.assignTeacherSubject({
+          facultyId: faculty.id,
+          departmentId: params.departmentId,
+          academicYear: cleanYear,
+          semester: params.semester,
+          subjectId: item.subjectId,
+          subjectCode: item.subjectCode,
+          subjectName: item.subjectName,
+          adminId: admin.id,
+        })
+      );
+    }
+    return created;
+  },
+
+  toggleTeacherSubjectAssignmentStatus(params: {
+    assignmentId: string;
+    isActive: boolean;
+    adminId: string;
+  }): StaffSubjectAssignment {
+    const admin = this.getProfileById(params.adminId);
+    if (!admin || admin.role !== 'admin') {
+      throw new Error('Unauthorized: Only administrators can update teacher subject assignments.');
+    }
+    const assignments = get<StaffSubjectAssignment[]>(STORAGE_KEYS.STAFF_SUBJECT_ASSIGNMENTS, []);
+    const idx = assignments.findIndex((a) => a.id === params.assignmentId);
+    if (idx === -1) throw new Error('Subject assignment record not found.');
+
+    const prevStatus = assignments[idx].is_active !== false;
+    assignments[idx] = {
+      ...assignments[idx],
+      is_active: params.isActive,
+      updated_at: new Date().toISOString(),
+    };
+    set(STORAGE_KEYS.STAFF_SUBJECT_ASSIGNMENTS, assignments);
+
+    const profiles = this.getProfiles();
+    const profIdx = profiles.findIndex((p) => p.id === assignments[idx].faculty_id);
+    if (profIdx !== -1) {
+      const facAssigns = assignments
+        .filter((a) => a.faculty_id === assignments[idx].faculty_id && a.is_active !== false)
+        .map((a) => ({
+          subject_id: a.subject_id,
+          subject_code: a.subject_code,
+          subject_name: a.subject_name,
+          department_id: a.department_id,
+          department_name: a.department_name,
+          semester: a.semester,
+          academic_year: a.academic_year,
+        }));
+      profiles[profIdx].subject_assignments = facAssigns;
+      profiles[profIdx].subjects = Array.from(new Set(facAssigns.map((a) => a.subject_name)));
+      set(STORAGE_KEYS.PROFILES, profiles);
+    }
+
+    this.logAudit(
+      admin.id,
+      'admin',
+      'UPDATE_TEACHER_SUBJECT_ASSIGNMENT_STATUS',
+      'staff_subject_assignments',
+      assignments[idx].id,
+      { is_active: prevStatus },
+      {
+        faculty_id: assignments[idx].faculty_id,
+        faculty_name: assignments[idx].faculty_name,
+        subject_name: assignments[idx].subject_name,
+        department_id: assignments[idx].department_id,
+        semester: assignments[idx].semester,
+        academic_year: assignments[idx].academic_year,
+        is_active: params.isActive,
+      },
+      {
+        department: assignments[idx].department_name || assignments[idx].department_id,
+        summary: `${params.isActive ? 'Activated' : 'Deactivated'} assignment of ${assignments[idx].faculty_name} for ${assignments[idx].subject_name} (Sem ${assignments[idx].semester})`,
+      }
+    );
+
+    return assignments[idx];
   },
 
   removeTeacherSubjectAssignment(params: {
@@ -2587,7 +2956,7 @@ export const Engine = {
     const remaining = assignments.filter((a) => a.id !== params.assignmentId);
     set(STORAGE_KEYS.STAFF_SUBJECT_ASSIGNMENTS, remaining);
 
-    // Clean unreferenced auto-generated non-catalog subjects
+    // Clean unreferenced auto-generated non-catalog subjects without disturbing existing submitted request history
     const referencedIds = new Set(remaining.map((a) => a.subject_id));
     const subjects = get<Subject[]>(STORAGE_KEYS.SUBJECTS, []);
     const filteredSubjects = subjects.filter((s) => s.is_catalog !== false || referencedIds.has(s.id));
@@ -2603,6 +2972,8 @@ export const Engine = {
           subject_id: a.subject_id,
           subject_code: a.subject_code,
           subject_name: a.subject_name,
+          department_id: a.department_id,
+          department_name: a.department_name,
           semester: a.semester,
           academic_year: a.academic_year,
         }));
@@ -2619,7 +2990,14 @@ export const Engine = {
       'staff_subject_assignments',
       removed.id,
       removed,
-      { remaining_subjects_count: updatedProfile?.subjects?.length || 0 }
+      {
+        remaining_subjects_count: updatedProfile?.subjects?.length || 0,
+        historical_requests_preserved: true,
+      },
+      {
+        department: removed.department_name || removed.department_id,
+        summary: `Removed ${removed.faculty_name} from ${removed.subject_name} (Sem ${removed.semester}, ${removed.academic_year}); existing request history preserved`,
+      }
     );
 
     return { removed, profile: updatedProfile };
@@ -2642,15 +3020,12 @@ export const Engine = {
     const deptMatch = (val?: string) =>
       val ? this.isDepartmentMatch(params.departmentIdOrName, val) : false;
 
-    // Strict active + Admin-verified + department + academic period teacher pool
-    const verifiedDeptFaculty = this.getProfiles().filter(
+    const verifiedActiveFaculty = this.getProfiles().filter(
       (p) =>
         p.role === 'faculty' &&
         p.is_active === true &&
         p.is_verified !== false &&
-        p.verification_status === 'VERIFIED' &&
-        deptMatch(p.department_id || p.department) &&
-        (!params.academicYear || !p.academic_year || p.academic_year === params.academicYear)
+        p.verification_status === 'VERIFIED'
     );
 
     const allSubjects = get<Subject[]>(STORAGE_KEYS.SUBJECTS, []);
@@ -2661,7 +3036,7 @@ export const Engine = {
     const deptName = deptObj?.name || params.departmentIdOrName;
     const targetYear = params.academicYear || '2026-2027';
 
-    const subjectMap = new Map<string, { subject: Subject; teacherMap: Map<string, UserProfile> }>();
+    const subjectMap = new Map<string, { subject: Subject; teacherMap: Map<string, StudentTeacherOption> }>();
 
     const ensureSubjectBucket = (subj: Subject) => {
       const key = subj.name.trim().toLowerCase();
@@ -2671,7 +3046,7 @@ export const Engine = {
       return subjectMap.get(key)!;
     };
 
-    // 1. Seed explicit curriculum subjects for this department & semester & academic year
+    // 1. Seed explicit curriculum subjects for this branch & semester & academic year
     allSubjects
       .filter(
         (s) =>
@@ -2682,17 +3057,18 @@ export const Engine = {
       )
       .forEach((s) => ensureSubjectBucket(s));
 
-    // 2. Include subjects from explicit active StaffSubjectAssignments across ANY semester the verified teacher handles
+    // 2. STRICT visibility: Only teachers with an active Admin-controlled StaffSubjectAssignment
+    //    matching exact branch, semester, academic year, and subject are visible to students.
     allStaffAssignments.forEach((ssa) => {
       if (
         ssa.is_active === false ||
         ssa.semester !== params.semester ||
         (params.academicYear && ssa.academic_year && ssa.academic_year !== params.academicYear) ||
-        !deptMatch(ssa.department_id)
+        (!deptMatch(ssa.department_id) && !deptMatch(ssa.department_name))
       ) {
         return;
       }
-      const fac = verifiedDeptFaculty.find((f) => f.id === ssa.faculty_id);
+      const fac = verifiedActiveFaculty.find((f) => f.id === ssa.faculty_id);
       if (!fac) return;
 
       const existingCatalogSubj = allSubjects.find(
@@ -2700,6 +3076,7 @@ export const Engine = {
           s.id === ssa.subject_id ||
           ((deptMatch(s.department_id) || deptMatch(s.department_name)) &&
             s.semester === params.semester &&
+            (!params.academicYear || !s.academic_year || s.academic_year === params.academicYear) &&
             s.name.toLowerCase() === ssa.subject_name.toLowerCase())
       );
       const bucket = ensureSubjectBucket(
@@ -2714,72 +3091,7 @@ export const Engine = {
           created_at: ssa.created_at,
         }
       );
-      bucket.teacherMap.set(fac.id, fac);
-    });
-
-    // 3. Include verified active dept faculty whose profile subject_assignments or legacy subjects match
-    verifiedDeptFaculty.forEach((fac) => {
-      if (fac.subject_assignments !== undefined) {
-        fac.subject_assignments
-          .filter(
-            (sa) =>
-              sa.semester === params.semester &&
-              (!params.academicYear || !sa.academic_year || sa.academic_year === params.academicYear)
-          )
-          .forEach((sa, idx) => {
-            const existingCatalogSubj = allSubjects.find(
-              (s) =>
-                (sa.subject_id && s.id === sa.subject_id) ||
-                ((deptMatch(s.department_id) || deptMatch(s.department_name)) &&
-                  s.semester === params.semester &&
-                  (!params.academicYear || !s.academic_year || s.academic_year === params.academicYear) &&
-                  s.name.toLowerCase() === sa.subject_name.toLowerCase())
-            );
-            const slug = sa.subject_name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-            const bucket = ensureSubjectBucket(
-              existingCatalogSubj || {
-                id: sa.subject_id || `sub-${deptId}-sem${params.semester}-${slug}`,
-                code: sa.subject_code || `${(deptObj?.code || deptName.substring(0, 3)).toUpperCase()}-${params.semester}0${idx + 1}`,
-                name: sa.subject_name,
-                department_id: deptId,
-                department_name: deptName,
-                semester: params.semester,
-                academic_year: sa.academic_year || targetYear,
-                credits: 4,
-                created_at: fac.created_at,
-              }
-            );
-            bucket.teacherMap.set(fac.id, fac);
-          });
-        return;
-      }
-
-      if (fac.semester !== params.semester) return;
-      const subNames = this.parseFacultySubjectNames(fac.subjects);
-      subNames.forEach((subName, idx) => {
-        const existingCatalogSubj = allSubjects.find(
-          (s) =>
-            (deptMatch(s.department_id) || deptMatch(s.department_name)) &&
-            s.semester === params.semester &&
-            (!params.academicYear || !s.academic_year || s.academic_year === params.academicYear) &&
-            s.name.toLowerCase() === subName.toLowerCase()
-        );
-        const slug = subName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        const bucket = ensureSubjectBucket(
-          existingCatalogSubj || {
-            id: `sub-${deptId}-sem${params.semester}-${slug}`,
-            code: `${(deptObj?.code || deptName.substring(0, 3)).toUpperCase()}-${params.semester}0${idx + 1}`,
-            name: subName,
-            department_id: deptId,
-            department_name: deptName,
-            semester: params.semester,
-            academic_year: fac.academic_year || targetYear,
-            credits: 4,
-            created_at: fac.created_at,
-          }
-        );
-        bucket.teacherMap.set(fac.id, fac);
-      });
+      bucket.teacherMap.set(fac.id, this.sanitizeTeacherForStudent(fac));
     });
 
     return Array.from(subjectMap.values())
@@ -2857,8 +3169,9 @@ export const Engine = {
         throw new Error(`Please select an eligible teacher for subject "${matched.subject.name}".`);
       }
 
-      const teacher = matched.teachers.find((t) => t.id === item.faculty_id);
-      if (!teacher) {
+      const teacherOption = matched.teachers.find((t) => t.id === item.faculty_id);
+      const fullFaculty = teacherOption ? this.getProfileById(teacherOption.id) : undefined;
+      if (!teacherOption || !fullFaculty) {
         const rawFaculty = this.getProfileById(item.faculty_id);
         if (!rawFaculty || rawFaculty.role !== 'faculty') {
           throw new Error(`Selected teacher for "${matched.subject.name}" does not exist or is not a faculty account.`);
@@ -2866,23 +3179,29 @@ export const Engine = {
         if (!rawFaculty.is_active || rawFaculty.is_verified === false || rawFaculty.verification_status !== 'VERIFIED') {
           throw new Error(`Selected teacher "${rawFaculty.full_name}" for "${matched.subject.name}" is inactive or not Admin-verified.`);
         }
-        if (!this.isDepartmentMatch(deptKey, rawFaculty.department_id || rawFaculty.department)) {
-          throw new Error(`Selected teacher "${rawFaculty.full_name}" does not belong to ${params.student.department}.`);
+        const hasCrossBranchAssign = this.hasActiveTeacherAssignmentForDepartment(
+          rawFaculty.id,
+          deptKey,
+          undefined,
+          { academic_year: params.academicYear, semester: params.semester }
+        );
+        if (!hasCrossBranchAssign && !this.isDepartmentMatch(deptKey, rawFaculty.department_id || rawFaculty.department)) {
+          throw new Error(`Selected teacher "${rawFaculty.full_name}" is not authorized for branch ${params.student.department}.`);
         }
         throw new Error(
-          `Selected teacher "${rawFaculty.full_name}" is not assigned to teach "${matched.subject.name}" in Semester ${params.semester}.`
+          `Selected teacher "${rawFaculty.full_name}" does not have an active assignment for "${matched.subject.name}" in ${params.student.department} Semester ${params.semester} (${params.academicYear}).`
         );
       }
 
       resolved.push({
         subject: matched.subject,
-        faculty: teacher,
+        faculty: fullFaculty,
         selection: {
           subject_id: matched.subject.id,
           subject_code: matched.subject.code,
           subject_name: matched.subject.name,
-          faculty_id: teacher.id,
-          faculty_name: teacher.full_name,
+          faculty_id: fullFaculty.id,
+          faculty_name: fullFaculty.full_name,
         },
       });
     }
@@ -3000,6 +3319,7 @@ export const Engine = {
           status: 'AWAITING_ENTRY',
           approval_status: 'WAITING_FOR_ATTENDANCE',
           is_locked: false,
+          decision_cycle: 1,
           updated_at: new Date().toISOString(),
         };
       });
@@ -3065,6 +3385,7 @@ export const Engine = {
         status: 'AWAITING_ENTRY',
         approval_status: 'WAITING_FOR_ATTENDANCE',
         is_locked: false,
+        decision_cycle: 1,
         updated_at: new Date().toISOString(),
       }));
     }
@@ -3157,36 +3478,47 @@ export const Engine = {
     remarks?: string;
     facultyId: string;
   }): { subjectRecord: SubjectAttendanceRecord; academicRecord: StudentAcademicRecord } {
-    const caller = this.getProfileById(params.facultyId);
-    if (!caller || (caller.role !== 'faculty' && caller.role !== 'admin')) {
-      throw new Error('Unauthorized: Only authorized faculty members or administrators can enter subject attendance.');
-    }
+    return withDecisionLock(`subject:${params.subjectRecordId}`, () => {
+      const caller = this.getProfileById(params.facultyId);
+      if (!caller || (caller.role !== 'faculty' && caller.role !== 'admin')) {
+        throw new Error('Unauthorized: Only authorized faculty members or administrators can enter subject attendance.');
+      }
 
-    if (caller.role === 'faculty' && (caller.is_verified === false || caller.verification_status !== 'VERIFIED')) {
-      throw new Error('Unauthorized: Staff member is not institutionally verified.');
-    }
+      if (caller.role === 'faculty' && (caller.is_verified === false || caller.verification_status !== 'VERIFIED')) {
+        throw new Error('Unauthorized: Staff member is not institutionally verified.');
+      }
 
-    const records = this.getSubjectAttendanceRecords();
-    const idx = records.findIndex((r) => r.id === params.subjectRecordId);
-    if (idx === -1) throw new Error('Subject attendance record not found.');
+      const records = this.getSubjectAttendanceRecords();
+      const idx = records.findIndex((r) => r.id === params.subjectRecordId);
+      if (idx === -1) throw new Error('Subject attendance record not found.');
 
-    const sub = records[idx];
+      const sub = records[idx];
 
-    // Section 33.B.5 & 34.C.6: Multi-faculty authorization: faculty may enter attendance only for their assigned subject
-    if (caller.role === 'faculty' && sub.faculty_id !== params.facultyId) {
-      throw new Error('Access Denied: You are only authorized to enter attendance for your assigned subject(s).');
-    }
+      // Section 33.B.5 & 34.C.6: Multi-faculty authorization: faculty may enter attendance only for their assigned subject
+      if (caller.role === 'faculty' && sub.faculty_id !== params.facultyId) {
+        throw new Error('Access Denied: You are only authorized to enter attendance for your assigned subject(s).');
+      }
 
-    // Section 32 & 33.F: Department isolation check
-    const student = this.getProfileById(sub.student_id);
-    if (caller.role === 'faculty' && !this.isDepartmentMatch(caller.department_id || caller.department, student?.department_id || student?.department || '')) {
-      throw new Error('Access Denied: Faculty can only enter attendance for students in their authorized department.');
-    }
+      // Section 32 & 33.F: Department / cross-branch Admin assignment authorization check
+      const student = this.getProfileById(sub.student_id);
+      const parentReq = this.getRequests().find((r) => r.id === sub.request_id);
+      if (
+        caller.role === 'faculty' &&
+        !this.isFacultyAuthorizedForStudentScope(caller, student?.department_id || student?.department || parentReq?.department, sub.subject_name, parentReq)
+      ) {
+        throw new Error('Access Denied: Faculty can only enter attendance for students in their authorized department or Admin-assigned subject branch.');
+      }
 
-    // Section 35.2 Rule 6: Once approved, lock the attendance record against ordinary edits
-    if (sub.is_locked && sub.approval_status === 'APPROVED' && caller.role !== 'admin') {
-      throw new Error('Attendance is approved and locked against ordinary editing. A correction must be requested before edits can be made.');
-    }
+      // Section 35.2 Rule 6 & Finality Rule: Once approved or rejected, prevent edits without authorized reopening
+      const upperApproval = String(sub.approval_status || '').toUpperCase();
+      if ((sub.is_locked || upperApproval === 'APPROVED') && upperApproval === 'APPROVED' && caller.role !== 'admin') {
+        throw new Error('Attendance is approved and locked against ordinary editing. A correction must be requested before edits can be made.');
+      }
+      if (upperApproval === 'REJECTED' && caller.role !== 'admin') {
+        throw new Error(
+          `Edit Blocked: Subject "${sub.subject_name}" is currently Rejected and awaiting student resubmission or payment verification.`
+        );
+      }
 
     // Strict Subject-Wise Count Validation: require positive conducted integer & valid attended integer <= conducted
     const rawHeld =
@@ -3296,6 +3628,7 @@ export const Engine = {
     );
 
     return { subjectRecord: sub, academicRecord };
+    });
   },
 
   // ----------------------------------------------------------------------------
@@ -3385,13 +3718,17 @@ export const Engine = {
   getIndependentTeacherTasks(facultyId: string): {
     pendingTasks: SubjectAttendanceRecord[];
     completedTasks: SubjectAttendanceRecord[];
+    rejectedTasks: SubjectAttendanceRecord[];
     approvalHistory: TeacherApprovalDecision[];
   } {
     const mySubjects = this.getSubjectAttendanceForFaculty(facultyId);
-    const pendingTasks = mySubjects.filter((s) => s.approval_status !== 'APPROVED');
+    const pendingTasks = mySubjects.filter(
+      (s) => s.approval_status !== 'APPROVED' && s.approval_status !== 'REJECTED'
+    );
     const completedTasks = mySubjects.filter((s) => s.approval_status === 'APPROVED');
+    const rejectedTasks = mySubjects.filter((s) => s.approval_status === 'REJECTED');
     const approvalHistory = this.getTeacherApprovalDecisionsForFaculty(facultyId);
-    return { pendingTasks, completedTasks, approvalHistory };
+    return { pendingTasks, completedTasks, rejectedTasks, approvalHistory };
   },
 
   processSubjectTeacherDecision(params: {
@@ -3401,62 +3738,93 @@ export const Engine = {
     remarks?: string;
     rejectionCategory?: RejectionCategoryType;
   }): { subjectRecord: SubjectAttendanceRecord; request: NoDueRequest } {
-    const caller = this.getProfileById(params.facultyId);
-    if (!caller || (caller.role !== 'faculty' && caller.role !== 'admin')) {
-      throw new Error('Unauthorized: Only authorized faculty members or administrators can make subject approval decisions.');
-    }
-    if (caller.role === 'faculty' && (caller.is_verified === false || caller.verification_status !== 'VERIFIED')) {
-      throw new Error('Unauthorized: Staff member is not institutionally verified.');
-    }
+    return withDecisionLock(`subject:${params.subjectRecordId}`, () => {
+      const caller = this.getProfileById(params.facultyId);
+      if (!caller || (caller.role !== 'faculty' && caller.role !== 'admin')) {
+        throw new Error('Unauthorized: Only authorized faculty members or administrators can make subject approval decisions.');
+      }
+      if (caller.role === 'faculty' && (caller.is_verified === false || caller.verification_status !== 'VERIFIED')) {
+        throw new Error('Unauthorized: Staff member is not institutionally verified.');
+      }
 
-    // Atomic fetch & merge to prevent race conditions during concurrent approvals (Rule 35.6 & Test 8)
-    const records = this.getSubjectAttendanceRecords();
-    const idx = records.findIndex((r) => r.id === params.subjectRecordId);
-    if (idx === -1) throw new Error('Subject attendance record not found.');
+      // Atomic fetch & merge inside lock to prevent concurrent duplicate decisions
+      const records = this.getSubjectAttendanceRecords();
+      const idx = records.findIndex((r) => r.id === params.subjectRecordId);
+      if (idx === -1) throw new Error('Subject attendance record not found.');
 
-    const sub = records[idx];
+      const sub = records[idx];
 
-    // Section 35.2 Rule 3 & Acceptance Test 6: Teachers must not approve another teacher's subject unless authorized
-    if (caller.role === 'faculty' && sub.faculty_id !== params.facultyId) {
-      throw new Error('Access Denied: You are not authorized to approve attendance for another teacher\'s subject.');
-    }
+      // Section 35.2 Rule 3 & Acceptance Test 6: Teachers must not approve another teacher's subject unless authorized
+      if (caller.role === 'faculty' && sub.faculty_id !== params.facultyId) {
+        throw new Error('Access Denied: You are not authorized to approve attendance for another teacher\'s subject.');
+      }
 
-    // Department isolation
-    const student = this.getProfileById(sub.student_id);
-    if (
-      caller.role === 'faculty' &&
-      !this.isDepartmentMatch(caller.department_id || caller.department, student?.department_id || student?.department || '')
-    ) {
-      throw new Error('Access Denied: Faculty can only decide on attendance for students within their authorized department.');
-    }
+      // Department isolation / cross-branch Admin assignment authorization
+      const student = this.getProfileById(sub.student_id);
+      const parentReq = this.getRequests().find((r) => r.id === sub.request_id);
+      if (
+        caller.role === 'faculty' &&
+        !this.isFacultyAuthorizedForStudentScope(
+          caller,
+          student?.department_id || student?.department || parentReq?.department,
+          sub.subject_name,
+          parentReq
+        )
+      ) {
+        throw new Error('Access Denied: Faculty can only decide on attendance for students within their authorized department or Admin-assigned subject branch.');
+      }
 
-    const prevApprovalStatus = sub.approval_status;
-    let resolvedRejCategory: RejectionCategoryType | undefined;
-    let resolvedRejExplanation: string | undefined;
+      const prevApprovalStatus = sub.approval_status;
+      const upperPrevStatus = String(prevApprovalStatus || 'WAITING_FOR_ATTENDANCE').toUpperCase();
+      let resolvedRejCategory: RejectionCategoryType | undefined;
+      let resolvedRejExplanation: string | undefined;
 
-    const conductedCount = sub.classes_held ?? sub.classes_conducted;
-    const hasSavedValidAttendance =
-      sub.status === 'ENTERED' &&
-      sub.attendance_percentage !== null &&
-      typeof conductedCount === 'number' &&
-      Number.isInteger(conductedCount) &&
-      conductedCount > 0 &&
-      typeof sub.classes_attended === 'number' &&
-      Number.isInteger(sub.classes_attended) &&
-      sub.classes_attended >= 0 &&
-      sub.classes_attended <= conductedCount;
+      // Finality & Non-Repeatability Enforcement:
+      // Completed (APPROVED) tasks are permanently locked; REJECTED tasks require authorized resubmission/payment reopen.
+      if (upperPrevStatus === 'APPROVED' || sub.is_locked === true) {
+        throw new Error(
+          `Decision Blocked: Subject "${sub.subject_name}" is already Approved / Completed and cannot be approved, rejected, or modified again.`
+        );
+      }
+      if (upperPrevStatus === 'REJECTED') {
+        throw new Error(
+          `Decision Blocked: Subject "${sub.subject_name}" is already Rejected and awaiting student resubmission or payment verification before another decision can be recorded.`
+        );
+      }
 
-    if ((params.decision === 'APPROVE' || params.decision === 'REJECT') && !hasSavedValidAttendance) {
-      throw new Error(
-        `Decision Blocked: Valid attendance (Total Conducted > 0 and Attended classes) must be entered and saved for "${sub.subject_name}" before approving or rejecting.`
-      );
-    }
+      const conductedCount = sub.classes_held ?? sub.classes_conducted;
+      const hasSavedValidAttendance =
+        sub.status === 'ENTERED' &&
+        sub.attendance_percentage !== null &&
+        typeof conductedCount === 'number' &&
+        Number.isInteger(conductedCount) &&
+        conductedCount > 0 &&
+        typeof sub.classes_attended === 'number' &&
+        Number.isInteger(sub.classes_attended) &&
+        sub.classes_attended >= 0 &&
+        sub.classes_attended <= conductedCount;
 
-    if ((params.decision === 'APPROVE' || params.decision === 'REJECT') && sub.is_locked && sub.approval_status === 'APPROVED') {
-      throw new Error(
-        `Subject "${sub.subject_name}" is already Approved and locked. Request an attendance correction before re-evaluating.`
-      );
-    }
+      if ((params.decision === 'APPROVE' || params.decision === 'REJECT') && !hasSavedValidAttendance) {
+        throw new Error(
+          `Decision Blocked: Valid attendance (Total Conducted > 0 and Attended classes) must be entered and saved for "${sub.subject_name}" before approving or rejecting.`
+        );
+      }
+
+      const currentCycle = sub.decision_cycle || 1;
+      const existingDecisions = get<TeacherApprovalDecision[]>(STORAGE_KEYS.TEACHER_APPROVAL_DECISIONS, []);
+      if (
+        (params.decision === 'APPROVE' || params.decision === 'REJECT') &&
+        existingDecisions.some(
+          (d) =>
+            d.subject_record_id === sub.id &&
+            (d.decision === 'APPROVE' || d.decision === 'REJECT') &&
+            (d.cycle ?? 1) === currentCycle
+        )
+      ) {
+        throw new Error(
+          `Duplicate Decision Blocked: A final decision has already been recorded for "${sub.subject_name}" in this review cycle.`
+        );
+      }
 
     if (params.decision === 'APPROVE') {
       sub.approval_status = 'APPROVED';
@@ -3498,6 +3866,7 @@ export const Engine = {
       classes_attended: sub.classes_attended,
       remarks: resolvedRejExplanation || params.remarks,
       rejection_category: resolvedRejCategory,
+      cycle: currentCycle,
       decided_at: new Date().toISOString(),
       created_at: new Date().toISOString(),
     };
@@ -3631,9 +4000,45 @@ export const Engine = {
     );
 
     // Recalculate overall attendance and update standing
-    this.recalculateOverallAttendance(sub.student_id, sub.academic_year, sub.semester, sub.request_id);
+    const updatedAcad = this.recalculateOverallAttendance(sub.student_id, sub.academic_year, sub.semester, sub.request_id);
+
+    // Automatic Completion & Parallel Department Routing Trigger:
+    // ONLY when this APPROVE completes ALL required subject approvals AND attendance eligibility is satisfied.
+    if (params.decision === 'APPROVE') {
+      const latestReq = this.getRequestById(sub.request_id);
+      if (latestReq && String(latestReq.faculty_status || 'PENDING').toUpperCase() === 'PENDING') {
+        const latestSubs = this.getSubjectAttendanceForStudent(latestReq.student_id, latestReq.id);
+        const allSubsApproved =
+          latestSubs.length > 0 &&
+          latestSubs.every(
+            (s) =>
+              s.approval_status === 'APPROVED' &&
+              s.status === 'ENTERED' &&
+              s.attendance_percentage !== null
+          );
+
+        if (allSubsApproved && updatedAcad.attendance_status === 'ENTERED' && updatedAcad.attendance_percentage !== null) {
+          const minThreshold = this.getAttendanceThreshold();
+          const condonationAllowed = this.getCondonationRule();
+          const hasConfirmedShortagePayment = latestReq.attendance_shortage_payment_status === 'CONFIRMED';
+          const isAttendanceEligible =
+            updatedAcad.attendance_percentage >= minThreshold ||
+            (condonationAllowed && hasConfirmedShortagePayment);
+
+          if (isAttendanceEligible) {
+            this._finalizeAcademicVerificationAndRoute(
+              latestReq.id,
+              params.facultyId,
+              `All ${latestSubs.length} required subject teachers approved. Automatically routed to Central Library, Central Accounts, and Department Lab.`,
+              true
+            );
+          }
+        }
+      }
+    }
 
     return { subjectRecord: sub, request: this.getRequestById(sub.request_id)! };
+    });
   },
 
   recalculateOverallAttendance(
@@ -3838,22 +4243,89 @@ export const Engine = {
 
   validateRejectionCategoryAndReason(
     category?: RejectionCategoryType | string,
-    explanation?: string
+    explanation?: string,
+    authority?: AuthorityType | 'faculty' | 'hod'
   ): string {
     const norm = (category || '').toLowerCase();
-    const valid = ['no_assignment', 'attendance_shortage', 'other', 'assignment_pending'];
-    if (!norm || !valid.includes(norm)) {
-      throw new Error('Please select a valid rejection reason (No Assignment, Attendance Shortage, or Other).');
+    const validByAuthority: Record<string, Set<string>> = {
+      library: new Set([
+        'overdue_books',
+        'library_fine_due',
+        'library_card_pending',
+        'other',
+        'attendance_shortage',
+        'no_assignment',
+        'assignment_pending',
+      ]),
+      accounts: new Set([
+        'tuition_fee_due',
+        'exam_or_misc_fee_due',
+        'fee_receipt_unverified',
+        'other',
+        'attendance_shortage',
+        'no_assignment',
+        'assignment_pending',
+      ]),
+      lab: new Set([
+        'unreturned_equipment',
+        'lab_breakage_due',
+        'incomplete_lab_record',
+        'other',
+        'attendance_shortage',
+        'no_assignment',
+        'assignment_pending',
+      ]),
+      faculty: new Set(['no_assignment', 'attendance_shortage', 'other', 'assignment_pending']),
+      hod: new Set(['no_assignment', 'attendance_shortage', 'other', 'assignment_pending']),
+    };
+
+    const allValid = new Set([
+      'no_assignment',
+      'attendance_shortage',
+      'other',
+      'assignment_pending',
+      'overdue_books',
+      'library_fine_due',
+      'library_card_pending',
+      'tuition_fee_due',
+      'exam_or_misc_fee_due',
+      'fee_receipt_unverified',
+      'unreturned_equipment',
+      'lab_breakage_due',
+      'incomplete_lab_record',
+    ]);
+
+    if (!norm || !allValid.has(norm)) {
+      throw new Error('Please select a valid rejection reason before confirming rejection.');
     }
+
+    if (authority && validByAuthority[authority] && !validByAuthority[authority].has(norm)) {
+      throw new Error(
+        `Invalid rejection reason "${norm}" for ${authority.toUpperCase()} clearance. Please choose a ${authority.toUpperCase()}-specific rejection reason.`
+      );
+    }
+
     const cleanExp = (explanation || '').trim();
     if (norm === 'other' && !cleanExp) {
       throw new Error('An explanation is mandatory when "Other" rejection reason is selected.');
     }
     if (cleanExp) return cleanExp;
-    if (norm === 'no_assignment' || norm === 'assignment_pending') {
-      return 'No Assignment submitted or coursework pending completion.';
-    }
-    return 'Attendance Shortage — department attendance fine payment required before review.';
+
+    const defaults: Record<string, string> = {
+      no_assignment: 'No Assignment submitted or coursework pending completion.',
+      assignment_pending: 'No Assignment submitted or coursework pending completion.',
+      attendance_shortage: 'Attendance Shortage — department attendance fine payment required before review.',
+      overdue_books: 'Unreturned or overdue Central Library books pending return.',
+      library_fine_due: 'Pending Library fine or damaged book settlement required.',
+      library_card_pending: 'Library borrowings or clearance slip verification pending.',
+      tuition_fee_due: 'Pending tuition or semester fee balance due in Accounts.',
+      exam_or_misc_fee_due: 'Pending examination, hostel, or institutional dues in Accounts.',
+      fee_receipt_unverified: 'Fee challan, UTR reference, or scholarship adjustment pending verification.',
+      unreturned_equipment: 'Issued laboratory equipment or apparatus remains unreturned.',
+      lab_breakage_due: 'Laboratory equipment breakage or consumable dues pending payment.',
+      incomplete_lab_record: 'Incomplete departmental laboratory record or manual.',
+    };
+    return defaults[norm] || 'Clearance requirements pending resolution.';
   },
 
   // Common Institutional Payment QR Code (Managed exclusively by authorized HOD)
@@ -4089,7 +4561,8 @@ export const Engine = {
       throw new Error('Please select a target academic department for department payment QR configuration.');
     }
 
-    const matchedDept = (qr.department_id || qr.department_name)
+    const isCentralUnitQr = qr.authority === 'library' || qr.authority === 'accounts' || qr.authority === 'common';
+    const matchedDept = !isCentralUnitQr && (qr.department_id || qr.department_name)
       ? this.getDepartments().find(
           (d) =>
             this.isDepartmentMatch(d.id, qr.department_id || qr.department_name) ||
@@ -4097,8 +4570,8 @@ export const Engine = {
         )
       : undefined;
 
-    const deptId = matchedDept?.id || qr.department_id;
-    const deptName = matchedDept?.name || qr.department_name;
+    const deptId = isCentralUnitQr ? undefined : (matchedDept?.id || qr.department_id);
+    const deptName = isCentralUnitQr ? undefined : (matchedDept?.name || qr.department_name);
     const desiredActive = qr.is_active ?? true;
 
     const qrs = this.getPaymentQrs();
@@ -4267,8 +4740,14 @@ export const Engine = {
         if (user.role === 'student' && req.student_id !== user.id) {
           throw new Error('Access Denied: You are not authorized to view another student\'s clearance request.');
         }
-        if (user.role === 'faculty' && (!this.isDepartmentMatch(user.department_id || user.department, req.department) || req.assigned_faculty_id !== user.id)) {
-          throw new Error('Access Denied: Faculty members cannot view clearance requests outside their assigned scope and department.');
+        if (user.role === 'faculty') {
+          const isAssigned =
+            req.assigned_faculty_id === user.id ||
+            (req.assigned_faculty_ids && req.assigned_faculty_ids.includes(user.id)) ||
+            this.getSubjectAttendanceForStudent(req.student_id, req.id).some((s) => s.faculty_id === user.id);
+          if (!isAssigned || !this.isFacultyAuthorizedForStudentScope(user, req.department, undefined, req)) {
+            throw new Error('Access Denied: Faculty members cannot view clearance requests outside their assigned scope and department.');
+          }
         }
         if (user.role === 'lab_staff' && !this.isDepartmentMatch(user.department_id || user.department, req.department)) {
           throw new Error('Access Denied: Laboratory staff cannot view clearance requests outside their assigned department.');
@@ -4281,32 +4760,65 @@ export const Engine = {
     return req;
   },
 
-  // Dynamic Faculty Retrieval for Department & Academic Period (Section 28.D & 32.B)
+  // Dynamic Faculty Retrieval for Department & Academic Period (Section 28.D & 32.B — Privacy Protected for Students)
   getFacultyForDepartment(
     deptIdOrName?: string,
     period?: { academic_year?: string; semester?: number }
-  ): UserProfile[] {
+  ): StudentTeacherOption[] {
     const profiles = this.getProfiles();
     const allStaffAssignments = this.getStaffSubjectAssignments(undefined, undefined, true);
-    return profiles.filter((p) => {
-      if (p.role !== 'faculty' || !p.is_active || p.is_verified === false || p.verification_status !== 'VERIFIED') return false;
-      if (deptIdOrName && !this.isDepartmentMatch(deptIdOrName, p.department_id || p.department)) {
-        return false;
-      }
-      if (period?.semester) {
-        const matchesPrimarySem = !p.semester || p.semester === period.semester;
-        const matchesSubjectAssignmentSem =
-          (p.subject_assignments || []).some((sa) => sa.semester === period.semester) ||
-          allStaffAssignments.some((ssa) => ssa.faculty_id === p.id && ssa.semester === period.semester);
-        if (!matchesPrimarySem && !matchesSubjectAssignmentSem) {
+    const hasScopedAdminAssignments =
+      Boolean(period?.semester) &&
+      allStaffAssignments.some(
+        (ssa) =>
+          (!deptIdOrName ||
+            this.isDepartmentMatch(ssa.department_id, deptIdOrName) ||
+            (ssa.department_name && this.isDepartmentMatch(ssa.department_name, deptIdOrName))) &&
+          ssa.semester === period!.semester &&
+          (!period?.academic_year || !ssa.academic_year || ssa.academic_year === period.academic_year)
+      );
+
+    return profiles
+      .filter((p) => {
+        if (p.role !== 'faculty' || !p.is_active || p.is_verified === false || p.verification_status !== 'VERIFIED') return false;
+        const hasAdminAssignInScope = allStaffAssignments.some(
+          (ssa) =>
+            ssa.faculty_id === p.id &&
+            (!deptIdOrName ||
+              this.isDepartmentMatch(ssa.department_id, deptIdOrName) ||
+              (ssa.department_name && this.isDepartmentMatch(ssa.department_name, deptIdOrName))) &&
+            (!period?.semester || ssa.semester === period.semester) &&
+            (!period?.academic_year || !ssa.academic_year || ssa.academic_year === period.academic_year)
+        );
+
+        // When a specific semester is configured via Admin subject assignments, show ONLY actively assigned teachers
+        if (hasScopedAdminAssignments) {
+          return hasAdminAssignInScope;
+        }
+
+        // If teacher is already managed via Admin assignments elsewhere, only include them for their assigned scope
+        if (allStaffAssignments.some((ssa) => ssa.faculty_id === p.id) && (deptIdOrName || period?.semester)) {
+          if (deptIdOrName && !this.isDepartmentMatch(deptIdOrName, p.department_id || p.department) && !hasAdminAssignInScope) {
+            return false;
+          }
+          if (period?.semester && !hasAdminAssignInScope) {
+            return false;
+          }
+        }
+
+        // Legacy fallback when no Admin subject assignments exist yet for that branch/semester
+        if (deptIdOrName && !this.isDepartmentMatch(deptIdOrName, p.department_id || p.department)) {
           return false;
         }
-      }
-      if (period?.academic_year && p.academic_year && p.academic_year !== period.academic_year) {
-        return false;
-      }
-      return true;
-    });
+        if (period?.semester && p.semester && p.semester !== period.semester) {
+          return false;
+        }
+        if (period?.academic_year && p.academic_year && p.academic_year !== period.academic_year) {
+          return false;
+        }
+        return true;
+      })
+      .map((p) => this.sanitizeTeacherForStudent(p));
   },
 
   createRequest(
@@ -4481,7 +4993,12 @@ export const Engine = {
       set(STORAGE_KEYS.ACADEMIC_RECORDS, acadRecords);
     }
 
-    requestCounter += 1;
+    const maxStoredSeq = requests.reduce((maxVal, r) => {
+      const m = String(r.request_code || '').match(/(\d+)$/);
+      const n = m ? Number(m[1]) : 0;
+      return Number.isFinite(n) && n > maxVal ? n : maxVal;
+    }, requestCounter);
+    requestCounter = Math.max(requestCounter, maxStoredSeq) + 1;
     const requestCode = `ND-2026-${String(requestCounter).padStart(6, '0')}`;
 
     const assignedIds = selectedProfiles.length > 0 ? selectedProfiles.map((f) => f.id) : [eligibleFaculty.id];
@@ -4519,25 +5036,9 @@ export const Engine = {
     requests.unshift(newRequest);
     set(STORAGE_KEYS.REQUESTS, requests);
 
-    // Initialize parallel departmental clearances (Library, Accounts, Lab)
-    const items = this.getClearanceItems();
-    const existingItems = items.filter((ci) => ci.request_id === newRequest.id);
-    if (existingItems.length === 0) {
-      const authorities: ('library' | 'accounts' | 'lab')[] = ['library', 'accounts', 'lab'];
-      authorities.forEach((auth) => {
-        items.push({
-          id: `item-${newRequest.id}-${auth}`,
-          request_id: newRequest.id,
-          authority: auth,
-          status: 'PENDING',
-          payment_required: false,
-          payment_status: 'NOT_REQUIRED',
-          responsible_payment_authority: 'authority',
-          updated_at: new Date().toISOString(),
-        });
-      });
-      set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
-    }
+    // Note: Parallel department clearances (Central Library, Central Accounts, Department Lab)
+    // are NOT created or routed at request submission. They are created automatically ONLY
+    // once every required subject teacher approves and overall academic eligibility passes.
 
     // Section 34.E & 34.H: Save real relational request faculty assignments
     const reqAssignments = this.getRequestFacultyAssignments();
@@ -4639,9 +5140,180 @@ export const Engine = {
   },
 
   // ----------------------------------------------------------------------------
-  // WORKFLOW OPERATION 1: Faculty Academic Verification (Section 6 & 7)
+  // WORKFLOW OPERATION 1: Faculty Academic Verification & Automatic Routing
   // ----------------------------------------------------------------------------
-  verifyFacultyApproval(requestId: string, facultyId: string, remarks: string): NoDueRequest {
+  routeRequestToDepartments(requestId: string, triggeredById: string): ClearanceItem[] {
+    return withDecisionLock(`route:${requestId}`, () => {
+      const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
+      const reqIdx = requests.findIndex((r) => r.id === requestId);
+      if (reqIdx === -1) throw new Error('Request not found for department routing.');
+      const req = requests[reqIdx];
+
+      if (String(req.faculty_status || '').toUpperCase() !== 'APPROVED') {
+        throw new Error(
+          'Department Routing Blocked: All faculty academic approvals must be completed before routing to Library, Accounts, and Lab.'
+        );
+      }
+
+      const subjects = this.getSubjectAttendanceForStudent(req.student_id, req.id);
+      if (subjects.length > 0 && subjects.some((s) => s.approval_status !== 'APPROVED')) {
+        throw new Error(
+          'Department Routing Blocked: Every required subject teacher must explicitly approve before routing to departments.'
+        );
+      }
+
+      const matchedDept = this.getDepartments().find(
+        (d) =>
+          this.isDepartmentMatch(d.id, req.department) ||
+          this.isDepartmentMatch(d.name, req.department)
+      );
+      const resolvedLabDeptName = matchedDept?.name || this.resolveDepartmentDisplayName(req.department);
+      const nowIso = new Date().toISOString();
+
+      const items = this.getClearanceItems();
+      const createdAuthorities: ('library' | 'accounts' | 'lab')[] = [];
+
+      const routePlan: Array<{
+        authority: 'library' | 'accounts' | 'lab';
+        department_id?: string;
+        department_name: string;
+      }> = [
+        {
+          authority: 'library',
+          department_id: CENTRAL_LIBRARY_UNIT.id,
+          department_name: CENTRAL_LIBRARY_UNIT.name,
+        },
+        {
+          authority: 'accounts',
+          department_id: CENTRAL_ACCOUNTS_UNIT.id,
+          department_name: CENTRAL_ACCOUNTS_UNIT.name,
+        },
+        {
+          authority: 'lab',
+          department_id: matchedDept?.id,
+          department_name: resolvedLabDeptName,
+        },
+      ];
+
+      routePlan.forEach((plan) => {
+        const exists = items.some(
+          (ci) => ci.request_id === req.id && ci.authority === plan.authority
+        );
+        if (!exists) {
+          items.push({
+            id: `item-${req.id}-${plan.authority}`,
+            request_id: req.id,
+            authority: plan.authority,
+            department_id: plan.department_id,
+            department_name: plan.department_name,
+            status: 'PENDING',
+            payment_required: false,
+            payment_status: 'NOT_REQUIRED',
+            responsible_payment_authority: 'authority',
+            decision_cycle: 1,
+            updated_at: nowIso,
+          });
+          createdAuthorities.push(plan.authority);
+        }
+      });
+
+      if (createdAuthorities.length > 0) {
+        set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
+
+        req.departments_routed_at = req.departments_routed_at || nowIso;
+        req.status = this.syncOverallRequestStatus(req, items);
+        req.updated_at = nowIso;
+        requests[reqIdx] = req;
+        set(STORAGE_KEYS.REQUESTS, requests);
+
+        const profiles = this.getProfiles();
+        const student = profiles.find((p) => p.id === req.student_id);
+        const actor = profiles.find((p) => p.id === triggeredById);
+
+        this.logAudit(
+          triggeredById,
+          actor?.role || 'faculty',
+          'AUTO_ROUTE_DEPARTMENTS',
+          'no_due_requests',
+          req.id,
+          null,
+          {
+            request_code: req.request_code,
+            routed_authorities: createdAuthorities,
+            library_destination: CENTRAL_LIBRARY_UNIT.name,
+            accounts_destination: CENTRAL_ACCOUNTS_UNIT.name,
+            lab_destination: resolvedLabDeptName,
+            routed_at: nowIso,
+          },
+          {
+            userIdentifier: student?.student_id || actor?.staff_id,
+            department: resolvedLabDeptName,
+            summary: `Automatically routed ${req.request_code} (${student?.full_name || 'Student'}, ${resolvedLabDeptName}) to Central Library, Central Accounts, and ${resolvedLabDeptName} Lab`,
+          }
+        );
+
+        const eligibleStaff = profiles.filter(
+          (p) => p.is_active && p.is_verified !== false && p.verification_status === 'VERIFIED'
+        );
+
+        if (createdAuthorities.includes('library')) {
+          eligibleStaff
+            .filter((p) => p.role === 'library_staff')
+            .forEach((libOfficer) => {
+              this.createNotification(
+                libOfficer.id,
+                'New Clearance Request in Central Library Queue',
+                `${student?.full_name || 'Student'} (${student?.student_id || req.request_code}, ${resolvedLabDeptName}) completed all faculty approvals and is ready for Central Library clearance.`,
+                'action_required',
+                '/clearance/library'
+              );
+            });
+        }
+
+        if (createdAuthorities.includes('accounts')) {
+          eligibleStaff
+            .filter((p) => p.role === 'accounts_staff')
+            .forEach((accOfficer) => {
+              this.createNotification(
+                accOfficer.id,
+                'New Clearance Request in Central Accounts Queue',
+                `${student?.full_name || 'Student'} (${student?.student_id || req.request_code}, ${resolvedLabDeptName}) completed all faculty approvals and is ready for Central Accounts clearance.`,
+                'action_required',
+                '/clearance/accounts'
+              );
+            });
+        }
+
+        if (createdAuthorities.includes('lab')) {
+          eligibleStaff
+            .filter(
+              (p) =>
+                p.role === 'lab_staff' &&
+                this.isDepartmentMatch(p.department_id || p.department, req.department)
+            )
+            .forEach((labOfficer) => {
+              this.createNotification(
+                labOfficer.id,
+                `New ${resolvedLabDeptName} Lab Clearance Request`,
+                `${student?.full_name || 'Student'} (${student?.student_id || req.request_code}) completed all faculty approvals and is ready for ${resolvedLabDeptName} Lab clearance.`,
+                'action_required',
+                '/clearance/lab'
+              );
+            });
+        }
+      }
+
+      return items.filter((ci) => ci.request_id === req.id);
+    });
+  },
+
+  _finalizeAcademicVerificationAndRoute(
+    requestId: string,
+    facultyId: string,
+    remarks: string,
+    autoTriggered = false
+  ): NoDueRequest {
+    return withDecisionLock(`faculty:${requestId}`, () => {
     const faculty = this.getProfileById(facultyId);
     if (!faculty || (faculty.role !== 'faculty' && faculty.role !== 'admin')) {
       throw new Error('Unauthorized: Only an authorized Faculty Advisor or Administrator can approve academic verification.');
@@ -4656,15 +5328,25 @@ export const Engine = {
     if (reqIdx === -1) throw new Error('Request not found');
 
     const req = requests[reqIdx];
+    const subjects = this.getSubjectAttendanceForStudent(req.student_id, req.id);
 
     // Section 26.F.5, 32.C & 34.E: The faculty member can review only requests within their authorized scope and department
     if (faculty.role === 'faculty') {
       const isAssigned = req.assigned_faculty_id === facultyId ||
-        (req.assigned_faculty_ids && req.assigned_faculty_ids.includes(facultyId));
-      const isSameDept = this.isDepartmentMatch(faculty.department_id || faculty.department, req.department);
-      if (!isAssigned || !isSameDept) {
+        (req.assigned_faculty_ids && req.assigned_faculty_ids.includes(facultyId)) ||
+        subjects.some((s) => s.faculty_id === facultyId);
+      const isAuthorizedDept = this.isFacultyAuthorizedForStudentScope(faculty, req.department, undefined, req);
+      if (!isAssigned || !isAuthorizedDept) {
         throw new Error('Access Denied: Faculty members can only review clearance requests within their assigned scope and authorized department.');
       }
+    }
+
+    const upperFacStatus = String(req.faculty_status || 'PENDING').toUpperCase();
+    if (upperFacStatus === 'APPROVED') {
+      throw new Error('Academic verification for this request is already Approved / Completed and cannot be approved again.');
+    }
+    if (upperFacStatus === 'REJECTED') {
+      throw new Error('Academic verification is currently Rejected and awaiting student resubmission or payment verification before approval.');
     }
 
     const acad = this.getAcademicRecordForStudent(req.student_id, req.academic_year, req.semester);
@@ -4701,7 +5383,6 @@ export const Engine = {
     }
 
     // Section 35.4: Block the Next Workflow Stage Until All Teachers Approve
-    const subjects = this.getSubjectAttendanceForStudent(req.student_id, req.id);
     if (subjects.length > 0) {
       const unapproved = subjects.filter((s) => s.approval_status !== 'APPROVED');
       if (unapproved.length > 0) {
@@ -4732,25 +5413,26 @@ export const Engine = {
     }
 
     const prevStatus = req.faculty_status;
+    const nowIso = new Date().toISOString();
     req.faculty_status = 'APPROVED';
     req.faculty_remarks = remarks;
-    req.faculty_reviewed_at = new Date().toISOString();
-    req.faculty_review_started_at = req.faculty_review_started_at || new Date().toISOString();
+    req.faculty_reviewed_at = nowIso;
+    req.faculty_auto_routed = autoTriggered;
+    req.faculty_review_started_at = req.faculty_review_started_at || nowIso;
     req.faculty_review_started_by = req.faculty_review_started_by || facultyId;
     req.status = 'IN_REVIEW';
-    req.updated_at = new Date().toISOString();
+    req.updated_at = nowIso;
 
     requests[reqIdx] = req;
     set(STORAGE_KEYS.REQUESTS, requests);
 
     // Mark overall academic_verification assignments and tasks completed ONLY now that all subjects are approved
-    const avNowIso = new Date().toISOString();
     const avAssignments = this.getRequestFacultyAssignments();
     let avAssignChanged = false;
     avAssignments.forEach((a) => {
       if (a.request_id === requestId && a.role === 'academic_verification') {
         a.status = 'APPROVED';
-        a.updated_at = avNowIso;
+        a.updated_at = nowIso;
         avAssignChanged = true;
       }
     });
@@ -4761,31 +5443,11 @@ export const Engine = {
     avTasks.forEach((t) => {
       if (t.request_id === requestId && t.task_type === 'academic_verification') {
         t.status = 'COMPLETED';
-        t.completed_at = avNowIso;
+        t.completed_at = nowIso;
         avTaskChanged = true;
       }
     });
     if (avTaskChanged) set(STORAGE_KEYS.FACULTY_REVIEW_TASKS, avTasks);
-
-    // Initialize the 3 parallel departmental clearances
-    const items = this.getClearanceItems();
-    const existing = items.filter((ci) => ci.request_id === requestId);
-    if (existing.length === 0) {
-      const authorities: ('library' | 'accounts' | 'lab')[] = ['library', 'accounts', 'lab'];
-      authorities.forEach((auth) => {
-        items.push({
-          id: `item-${requestId}-${auth}`,
-          request_id: requestId,
-          authority: auth,
-          status: 'PENDING',
-          payment_required: false,
-          payment_status: 'NOT_REQUIRED',
-          responsible_payment_authority: 'authority',
-          updated_at: new Date().toISOString(),
-        });
-      });
-      set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
-    }
 
     this.logAudit(
       facultyId,
@@ -4794,18 +5456,26 @@ export const Engine = {
       'no_due_requests',
       requestId,
       { faculty_status: prevStatus },
-      { faculty_status: 'APPROVED', attendance: acad.attendance_percentage }
+      { faculty_status: 'APPROVED', attendance: acad.attendance_percentage, auto_routed: autoTriggered }
     );
+
+    // Route transactionally and idempotently to Central Library, Central Accounts, and Department Lab
+    this.routeRequestToDepartments(requestId, facultyId);
 
     this.createNotification(
       req.student_id,
       'Academic Verification Approved',
-      `${faculty.full_name} approved your academic verification (Attendance: ${acad.attendance_percentage}%). Departmental clearances are now active in parallel.`,
+      `${faculty.full_name} completed final academic verification (Attendance: ${acad.attendance_percentage}%). Your request has been automatically routed to Central Library, Central Accounts, and Department Laboratory in parallel.`,
       'success',
       '/student'
     );
 
     return this.getRequestById(requestId)!;
+    });
+  },
+
+  verifyFacultyApproval(requestId: string, facultyId: string, remarks: string): NoDueRequest {
+    return this._finalizeAcademicVerificationAndRoute(requestId, facultyId, remarks, false);
   },
 
   rejectFacultyVerification(
@@ -4814,6 +5484,7 @@ export const Engine = {
     category: RejectionCategoryType,
     explanation: string
   ): NoDueRequest {
+    return withDecisionLock(`faculty:${requestId}`, () => {
     const faculty = this.getProfileById(facultyId);
     if (!faculty || (faculty.role !== 'faculty' && faculty.role !== 'admin')) {
       throw new Error('Unauthorized: Only an authorized Faculty Advisor or Administrator can review academic verification.');
@@ -4833,9 +5504,24 @@ export const Engine = {
     if (faculty.role === 'faculty') {
       const isAssigned = req.assigned_faculty_id === facultyId ||
         (req.assigned_faculty_ids && req.assigned_faculty_ids.includes(facultyId));
-      const isSameDept = this.isDepartmentMatch(faculty.department_id || faculty.department, req.department);
-      if (!isAssigned || !isSameDept) {
+      const isAuthorizedDept = this.isFacultyAuthorizedForStudentScope(faculty, req.department, undefined, req);
+      if (!isAssigned || !isAuthorizedDept) {
         throw new Error('Access Denied: Faculty members can only review clearance requests within their assigned scope and authorized department.');
+      }
+    }
+
+    const upperFacStatus = String(req.faculty_status || 'PENDING').toUpperCase();
+    if (upperFacStatus === 'APPROVED') {
+      throw new Error('Academic verification for this request is already Approved / Completed and cannot be rejected.');
+    }
+    if (upperFacStatus === 'REJECTED') {
+      throw new Error('Academic verification is already Rejected and awaiting student resubmission or payment verification.');
+    }
+    if (faculty.role === 'faculty') {
+      const requestSubjects = this.getSubjectAttendanceForStudent(req.student_id, req.id);
+      const mySubjects = requestSubjects.filter((s) => s.faculty_id === facultyId);
+      if (mySubjects.length > 0 && mySubjects.every((s) => s.approval_status === 'APPROVED')) {
+        throw new Error('Decision Blocked: You have already approved all your assigned subjects for this student. Completed approvals cannot be rejected.');
       }
     }
 
@@ -4912,10 +5598,11 @@ export const Engine = {
         paymentRequired ? ` Department payment required: ₹${paymentAmount}.` : ''
       }`,
       'action_required',
-      '/student'
+      `/student`
     );
 
     return this.getRequestById(requestId)!;
+    });
   },
 
   // Record start of faculty review (locks student teacher reassignment)
@@ -4935,8 +5622,8 @@ export const Engine = {
     if (faculty.role === 'faculty') {
       const isAssigned = req.assigned_faculty_id === facultyId ||
         (req.assigned_faculty_ids && req.assigned_faculty_ids.includes(facultyId));
-      const isSameDept = this.isDepartmentMatch(faculty.department_id || faculty.department, req.department);
-      if (!isAssigned || !isSameDept) {
+      const isAuthorizedDept = this.isFacultyAuthorizedForStudentScope(faculty, req.department, undefined, req);
+      if (!isAssigned || !isAuthorizedDept) {
         throw new Error('Access Denied: Faculty members can only review clearance requests within their assigned scope and authorized department.');
       }
     }
@@ -5034,11 +5721,12 @@ export const Engine = {
             p.is_active &&
             p.is_verified !== false &&
             p.verification_status === 'VERIFIED' &&
-            (p.department_id === req.department ||
-              p.department?.toLowerCase() === req.department?.toLowerCase() ||
-              (student &&
-                (p.department_id === student.department_id ||
-                  p.department?.toLowerCase() === student.department?.toLowerCase())))
+            this.isFacultyAuthorizedForStudentScope(
+              p,
+              student?.department_id || student?.department || req.department,
+              undefined,
+              req
+            )
         );
         if (!newFaculty) {
           throw new Error('The selected replacement teacher is not active or not authorized for this department.');
@@ -5200,9 +5888,10 @@ export const Engine = {
           s.faculty_id = matchingFac.id;
           s.faculty_name = matchingFac.full_name;
           // Section 35.6: Do not silently transfer old teacher approval to new teacher
-          if (s.approval_status === 'APPROVED') {
-            s.approval_status = 'AWAITING_APPROVAL';
+          if (s.approval_status === 'APPROVED' || s.approval_status === 'REJECTED') {
+            s.approval_status = s.status === 'ENTERED' && s.attendance_percentage !== null ? 'AWAITING_APPROVAL' : 'WAITING_FOR_ATTENDANCE';
             s.is_locked = false;
+            s.decision_cycle = (s.decision_cycle || 1) + 1;
           }
           s.updated_at = new Date().toISOString();
 
@@ -5344,7 +6033,7 @@ export const Engine = {
       (r) =>
         (r.assigned_faculty_id === facultyId || (r.assigned_faculty_ids && r.assigned_faculty_ids.includes(facultyId))) &&
         r.faculty_assignment_status === 'ASSIGNED' &&
-        this.isDepartmentMatch(faculty.department_id || faculty.department, r.department)
+        this.isFacultyAuthorizedForStudentScope(faculty, r.department, undefined, r)
     );
   },
 
@@ -5424,16 +6113,46 @@ export const Engine = {
     return 'PENDING_FACULTY_REVIEW';
   },
 
-  // Authority Clearance Work Queue with Strict Role & Department Isolation (Library, Accounts, Lab)
+  // Dedicated Isolated Authority Queues (Library, Accounts, Lab)
+  getLibraryClearanceData(userId?: string) {
+    return this._getScopedDepartmentData('library', userId);
+  },
+
+  getAccountsClearanceData(userId?: string) {
+    return this._getScopedDepartmentData('accounts', userId);
+  },
+
+  getLabClearanceData(userId?: string) {
+    return this._getScopedDepartmentData('lab', userId);
+  },
+
+  // Authority Clearance Work Queue dispatcher with Strict Role & Department Isolation
   getClearanceDataForAuthority(authority: AuthorityType, userId?: string) {
+    if (authority === 'library') return this.getLibraryClearanceData(userId);
+    if (authority === 'accounts') return this.getAccountsClearanceData(userId);
+    if (authority === 'lab') return this.getLabClearanceData(userId);
+    return this._getScopedDepartmentData('library', userId, true);
+  },
+
+  _getScopedDepartmentData(
+    authority: 'library' | 'accounts' | 'lab',
+    userId?: string,
+    forceEmpty = false
+  ) {
     const emptyResult = {
+      authority,
       items: [] as ClearanceItem[],
+      pendingItems: [] as ClearanceItem[],
+      approvedItems: [] as ClearanceItem[],
+      rejectedItems: [] as ClearanceItem[],
+      decisions: [] as ClearanceDecisionRecord[],
       activeQr: null as PaymentQrConfig | null,
       commonQr: null as PaymentQrConfig | null,
       availableQrs: [] as PaymentQrConfig[],
       pendingPayments: [] as PaymentSubmission[],
       paymentHistory: [] as PaymentSubmission[],
     };
+    if (forceEmpty) return emptyResult;
 
     const user = userId ? this.getProfileById(userId) : undefined;
     const expectedRoleMap: Record<string, UserRole> = {
@@ -5456,17 +6175,19 @@ export const Engine = {
     const requests = this.getRequests();
     const payments = this.getPayments();
 
-    let filteredItems = items;
-    if (user && user.role !== 'admin') {
-      // Laboratory Staff strictly restricted to authorized academic department
-      if (authority === 'lab' || user.role === 'lab_staff') {
-        filteredItems = items.filter((item) => {
-          const req = requests.find((r) => r.id === item.request_id);
-          if (!req) return false;
-          return this.isDepartmentMatch(user.department_id || user.department, req.department);
-        });
+    // Enforce Automatic Routing Gate: Library, Accounts, and Lab queues only receive requests
+    // AFTER all required Faculty approvals have completed (faculty_status === 'APPROVED').
+    // Central Library & Central Accounts remain institution-wide across all departments,
+    // while Laboratory staff remain strictly isolated to their authorized academic department.
+    const filteredItems = items.filter((item) => {
+      const req = requests.find((r) => r.id === item.request_id);
+      if (!req) return false;
+      if (String(req.faculty_status || '').toUpperCase() !== 'APPROVED') return false;
+      if (user && user.role !== 'admin' && (authority === 'lab' || user.role === 'lab_staff')) {
+        return this.isDepartmentMatch(user.department_id || user.department, req.department);
       }
-    }
+      return true;
+    });
 
     const itemsWithDetails = filteredItems.map((item) => {
       const req = requests.find((r) => r.id === item.request_id);
@@ -5483,26 +6204,84 @@ export const Engine = {
     const filteredReqIds = new Set(itemsWithDetails.map((i) => i.request_id));
     const scopedPayments = payments.filter((p) => {
       if (p.authority !== authority) return false;
+      const req = requests.find((r) => r.id === p.request_id);
+      if (!req || String(req.faculty_status || '').toUpperCase() !== 'APPROVED') return false;
       if (user && user.role === 'lab_staff') {
-        const req = requests.find((r) => r.id === p.request_id);
-        return req ? this.isDepartmentMatch(user.department_id || user.department, req.department) : false;
+        return this.isDepartmentMatch(user.department_id || user.department, req.department);
       }
       return filteredReqIds.has(p.request_id) || !user || user.role === 'admin' || user.role === expectedRoleMap[authority];
     });
 
     const pendingPayments = scopedPayments.filter((p) => p.verification_status === 'PENDING_REVIEW');
-    const activeQr = this.getActiveQrForAuthority(authority, user?.department_id || user?.department) || null;
+    const isCentralAuthority = authority === 'library' || authority === 'accounts';
+    const activeQr = this.getActiveQrForAuthority(
+      authority,
+      isCentralAuthority ? undefined : (user?.department_id || user?.department)
+    ) || null;
     const deptMatchedQrs = this.getPaymentQrs().filter(
       (q) =>
         q.authority === authority &&
-        (!user || user.role === 'admin' || !q.department_id || this.isDepartmentMatch(user.department_id || user.department, q.department_id || q.department_name))
+        (isCentralAuthority || !user || user.role === 'admin' || !q.department_id || this.isDepartmentMatch(user.department_id || user.department, q.department_id || q.department_name))
     );
 
     const commonQr = this.getCommonPaymentQr();
     const commonQrActive = commonQr && commonQr.is_active && commonQr.qr_image_url?.trim() ? commonQr : null;
 
+    const itemById = new Map(itemsWithDetails.map((i) => [i.id, i]));
+    const persistedDecisions = get<ClearanceDecisionRecord[]>(STORAGE_KEYS.CLEARANCE_DECISIONS, []);
+    const scopedDecisions = persistedDecisions
+      .filter((d) => {
+        if (d.authority !== authority) return false;
+        if (user && user.role === 'lab_staff') {
+          const req = requests.find((r) => r.id === d.request_id);
+          return req ? this.isDepartmentMatch(user.department_id || user.department, req.department) : false;
+        }
+        return true;
+      })
+      .map((d) => {
+        const liveItem = itemById.get(d.clearance_item_id);
+        return {
+          ...d,
+          current_task_status: liveItem?.status || d.current_task_status,
+        };
+      });
+
+    const recordedItemIds = new Set(scopedDecisions.map((d) => d.clearance_item_id));
+    itemsWithDetails.forEach((item) => {
+      const upperSt = String(item.status || '').toUpperCase();
+      if ((upperSt === 'APPROVED' || upperSt === 'REJECTED') && !recordedItemIds.has(item.id)) {
+        const req = (item as any).request as NoDueRequest | undefined;
+        scopedDecisions.push({
+          id: `cd-legacy-${item.id}`,
+          request_id: item.request_id,
+          request_code: req?.request_code || item.request_id,
+          clearance_item_id: item.id,
+          authority: authority as 'library' | 'accounts' | 'lab',
+          department: req?.department,
+          student_id: req?.student_id || '',
+          student_name: req?.student?.full_name || 'Student',
+          student_code: req?.student?.student_id,
+          reviewer_id: item.reviewed_by || '',
+          reviewer_name: item.reviewed_by_name || `${authority.toUpperCase()} Officer`,
+          decision: upperSt as 'APPROVED' | 'REJECTED',
+          remarks: item.remarks,
+          current_task_status: item.status,
+          cycle: item.decision_cycle || 1,
+          decided_at: item.reviewed_at || item.updated_at,
+          created_at: item.reviewed_at || item.updated_at,
+        });
+      }
+    });
+
+    scopedDecisions.sort((a, b) => new Date(b.decided_at).getTime() - new Date(a.decided_at).getTime());
+
     return {
+      authority,
       items: itemsWithDetails,
+      pendingItems: itemsWithDetails.filter((i) => String(i.status || '').toUpperCase() === 'PENDING'),
+      approvedItems: itemsWithDetails.filter((i) => String(i.status || '').toUpperCase() === 'APPROVED'),
+      rejectedItems: itemsWithDetails.filter((i) => String(i.status || '').toUpperCase() === 'REJECTED'),
+      decisions: scopedDecisions,
       activeQr: commonQrActive || activeQr,
       commonQr,
       availableQrs: deptMatchedQrs.filter((q) => q.is_active),
@@ -5512,8 +6291,53 @@ export const Engine = {
   },
 
   // ----------------------------------------------------------------------------
-  // WORKFLOW OPERATION 2: Departmental Clearances (Library, Accounts, Lab)
+  // WORKFLOW OPERATION 2: Independent Departmental Clearances (Library, Accounts, Lab)
   // ----------------------------------------------------------------------------
+  processLibraryDecision(params: {
+    itemId?: string;
+    clearanceItemId?: string;
+    reviewerId: string;
+    decision: 'approve' | 'reject';
+    remarks: string;
+    rejectionCategory?: RejectionCategoryType;
+    paymentRequired?: boolean;
+    paymentAmount?: number;
+    paymentQrId?: string;
+    paymentInstructions?: string;
+  }): NoDueRequest {
+    return this._executeDepartmentClearanceDecision('library', params);
+  },
+
+  processAccountsDecision(params: {
+    itemId?: string;
+    clearanceItemId?: string;
+    reviewerId: string;
+    decision: 'approve' | 'reject';
+    remarks: string;
+    rejectionCategory?: RejectionCategoryType;
+    paymentRequired?: boolean;
+    paymentAmount?: number;
+    paymentQrId?: string;
+    paymentInstructions?: string;
+  }): NoDueRequest {
+    return this._executeDepartmentClearanceDecision('accounts', params);
+  },
+
+  processLabDecision(params: {
+    itemId?: string;
+    clearanceItemId?: string;
+    reviewerId: string;
+    decision: 'approve' | 'reject';
+    remarks: string;
+    rejectionCategory?: RejectionCategoryType;
+    paymentRequired?: boolean;
+    paymentAmount?: number;
+    paymentQrId?: string;
+    paymentInstructions?: string;
+  }): NoDueRequest {
+    return this._executeDepartmentClearanceDecision('lab', params);
+  },
+
   processClearanceDecision(params: {
     itemId?: string;
     clearanceItemId?: string;
@@ -5526,6 +6350,35 @@ export const Engine = {
     paymentQrId?: string;
     paymentInstructions?: string;
   }): NoDueRequest {
+    const targetId = params.itemId || params.clearanceItemId;
+    if (!targetId) throw new Error('Clearance item ID is required');
+    const items = this.getClearanceItems();
+    const item = items.find((i) => i.id === targetId);
+    if (!item) throw new Error('Clearance item not found');
+    if (item.authority === 'library') return this.processLibraryDecision(params);
+    if (item.authority === 'accounts') return this.processAccountsDecision(params);
+    if (item.authority === 'lab') return this.processLabDecision(params);
+    throw new Error(`Unsupported clearance authority '${item.authority}'.`);
+  },
+
+  _executeDepartmentClearanceDecision(
+    expectedAuthority: 'library' | 'accounts' | 'lab',
+    params: {
+      itemId?: string;
+      clearanceItemId?: string;
+      reviewerId: string;
+      decision: 'approve' | 'reject';
+      remarks: string;
+      rejectionCategory?: RejectionCategoryType;
+      paymentRequired?: boolean;
+      paymentAmount?: number;
+      paymentQrId?: string;
+      paymentInstructions?: string;
+    }
+  ): NoDueRequest {
+    const targetId = params.itemId || params.clearanceItemId;
+    if (!targetId) throw new Error('Clearance item ID is required');
+    return withDecisionLock(`${expectedAuthority}:${targetId}`, () => {
     const reviewer = this.getProfileById(params.reviewerId);
     if (!reviewer) throw new Error('Reviewer not found');
 
@@ -5533,12 +6386,14 @@ export const Engine = {
       throw new Error(`Unauthorized: Staff member ${reviewer.full_name} is not institutionally verified. Institutional verification required before deciding clearance.`);
     }
 
-    const targetId = params.itemId || params.clearanceItemId;
     const items = this.getClearanceItems();
     const itemIdx = items.findIndex((i) => i.id === targetId);
     if (itemIdx === -1) throw new Error('Clearance item not found');
 
     const item = items[itemIdx];
+    if (item.authority !== expectedAuthority) {
+      throw new Error(`Authority Mismatch: Expected ${expectedAuthority} clearance item but received ${item.authority}.`);
+    }
     const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
     const reqIdx = requests.findIndex((r) => r.id === item.request_id);
     if (reqIdx === -1) throw new Error('Associated request not found');
@@ -5561,7 +6416,7 @@ export const Engine = {
     }
 
     // Enforce server-side authority role boundaries
-    const authorityRoleMap: Record<string, string> = {
+    const authorityRoleMap: Record<'library' | 'accounts' | 'lab', string> = {
       library: 'library_staff',
       accounts: 'accounts_staff',
       lab: 'lab_staff',
@@ -5569,24 +6424,46 @@ export const Engine = {
     if (reviewer.role === 'admin') {
       throw new Error('Unauthorized: Administrative oversight is separate from clearance authority. Admin cannot directly approve departmental clearance decisions.');
     }
-    if (reviewer.role !== authorityRoleMap[item.authority]) {
-      throw new Error(`Unauthorized: Role '${reviewer.role}' is not authorized to decide on ${item.authority} clearance.`);
+    if (reviewer.role !== authorityRoleMap[expectedAuthority]) {
+      throw new Error(`Unauthorized: Role '${reviewer.role}' is not authorized to decide on ${expectedAuthority} clearance.`);
     }
 
-    // Section 32.C & 32.D: Strict Department-Level Data Isolation for Laboratory Staff
-    if (reviewer.role === 'lab_staff') {
+    // Strict Department-Level Data Isolation for Laboratory Staff
+    if (expectedAuthority === 'lab') {
       if (!this.isDepartmentMatch(reviewer.department_id || reviewer.department, req.department)) {
         throw new Error('Access Denied: Laboratory staff are strictly restricted to clearance requests within their authorized department.');
       }
     }
 
     const prevItemStatus = item.status;
+    const upperItemStatus = String(item.status || 'PENDING').toUpperCase();
 
-    if (params.decision === 'reject' && item.status === 'APPROVED') {
+    if (upperItemStatus === 'APPROVED') {
       throw new Error(
-        `Clearance for ${item.authority} is already Approved / Completed and cannot be rejected.`
+        params.decision === 'approve'
+          ? `Clearance for ${item.authority} is already Approved / Completed and cannot be approved again.`
+          : `Clearance for ${item.authority} is already Approved / Completed and cannot be rejected.`
       );
     }
+
+    if (upperItemStatus === 'REJECTED') {
+      throw new Error(
+        params.decision === 'approve'
+          ? `Clearance for ${item.authority} is currently Rejected. Student resubmission or payment verification is required before approval.`
+          : `Clearance for ${item.authority} is already Rejected and cannot be rejected again until resubmitted.`
+      );
+    }
+
+    const currentCycle = item.decision_cycle || 1;
+    const clearanceDecisions = get<ClearanceDecisionRecord[]>(STORAGE_KEYS.CLEARANCE_DECISIONS, []);
+    if (
+      clearanceDecisions.some(
+        (d) => d.clearance_item_id === item.id && (d.cycle ?? 1) === currentCycle
+      )
+    ) {
+      throw new Error(`Duplicate decision blocked: ${item.authority} clearance has already been decided in this review cycle.`);
+    }
+    const studentProfile = this.getProfileById(req.student_id);
 
     if (params.decision === 'approve') {
       const payNorm = (item.payment_status || '').toUpperCase();
@@ -5641,6 +6518,28 @@ export const Engine = {
       requests[reqIdx] = req;
       set(STORAGE_KEYS.REQUESTS, requests);
 
+      const nowIsoApprove = new Date().toISOString();
+      clearanceDecisions.unshift({
+        id: `cd-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        request_id: req.id,
+        request_code: req.request_code,
+        clearance_item_id: item.id,
+        authority: item.authority as 'library' | 'accounts' | 'lab',
+        department: this.resolveDepartmentDisplayName(req.department),
+        student_id: req.student_id,
+        student_name: studentProfile?.full_name || 'Student',
+        student_code: studentProfile?.student_id,
+        reviewer_id: params.reviewerId,
+        reviewer_name: reviewer.full_name,
+        decision: 'APPROVED',
+        remarks: params.remarks,
+        current_task_status: 'APPROVED',
+        cycle: currentCycle,
+        decided_at: nowIsoApprove,
+        created_at: nowIsoApprove,
+      });
+      set(STORAGE_KEYS.CLEARANCE_DECISIONS, clearanceDecisions);
+
       this.logAudit(
         params.reviewerId,
         reviewer.role,
@@ -5648,7 +6547,16 @@ export const Engine = {
         'clearance_items',
         item.id,
         { status: prevItemStatus },
-        { status: 'APPROVED', remarks: params.remarks }
+        {
+          status: 'APPROVED',
+          authority: expectedAuthority,
+          department: this.resolveDepartmentDisplayName(req.department),
+          remarks: params.remarks,
+        },
+        {
+          department: this.resolveDepartmentDisplayName(req.department),
+          summary: `${expectedAuthority.toUpperCase()} clearance approved for ${studentProfile?.full_name || 'Student'} (${req.request_code})`,
+        }
       );
 
       this.createNotification(
@@ -5664,7 +6572,8 @@ export const Engine = {
       }
       const resolvedRemarks = this.validateRejectionCategoryAndReason(
         params.rejectionCategory,
-        params.remarks
+        params.remarks,
+        expectedAuthority
       );
 
       let paymentRequired = Boolean(params.paymentRequired);
@@ -5778,6 +6687,29 @@ export const Engine = {
       });
       set(STORAGE_KEYS.REJECTIONS, rejections);
 
+      const nowIsoReject = new Date().toISOString();
+      clearanceDecisions.unshift({
+        id: `cd-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        request_id: req.id,
+        request_code: req.request_code,
+        clearance_item_id: item.id,
+        authority: item.authority as 'library' | 'accounts' | 'lab',
+        department: deptName,
+        student_id: req.student_id,
+        student_name: studentProfile?.full_name || 'Student',
+        student_code: studentProfile?.student_id,
+        reviewer_id: params.reviewerId,
+        reviewer_name: reviewer.full_name,
+        decision: 'REJECTED',
+        rejection_category: params.rejectionCategory,
+        remarks: resolvedRemarks,
+        current_task_status: 'REJECTED',
+        cycle: currentCycle,
+        decided_at: nowIsoReject,
+        created_at: nowIsoReject,
+      });
+      set(STORAGE_KEYS.CLEARANCE_DECISIONS, clearanceDecisions);
+
       this.logAudit(
         params.reviewerId,
         reviewer.role,
@@ -5787,11 +6719,16 @@ export const Engine = {
         { status: prevItemStatus },
         {
           status: 'REJECTED',
+          authority: expectedAuthority,
           category: params.rejectionCategory,
           remarks: resolvedRemarks,
           paymentRequired,
           amount: paymentAmount,
           department: deptName,
+        },
+        {
+          department: deptName,
+          summary: `${expectedAuthority.toUpperCase()} clearance rejected for ${studentProfile?.full_name || 'Student'} (${req.request_code})`,
         }
       );
 
@@ -5807,6 +6744,7 @@ export const Engine = {
     }
 
     return this.getRequestById(req.id)!;
+    });
   },
 
   // ----------------------------------------------------------------------------
@@ -6031,7 +6969,7 @@ export const Engine = {
           `${targetAuthority.toUpperCase()} Payment Evidence Awaiting Verification`,
           `${student?.full_name || 'Student'} (${student?.student_id || ''}) submitted ₹${params.amount} (${req.request_code}).`,
           'action_required',
-          '/clearance'
+          `/clearance/${targetAuthority}`
         );
       });
     }
@@ -6067,27 +7005,72 @@ export const Engine = {
         const isAssigned =
           req.assigned_faculty_id === reviewer.id ||
           (req.assigned_faculty_ids && req.assigned_faculty_ids.includes(reviewer.id));
-        const sameDept = this.isDepartmentMatch(reviewer.department_id || reviewer.department, req.department);
-        return Boolean(isAssigned && sameDept);
+        const authorizedDept = this.isFacultyAuthorizedForStudentScope(reviewer, req.department, undefined, req);
+        return Boolean(isAssigned && authorizedDept);
       }
     }
     return false;
   },
 
   // ----------------------------------------------------------------------------
-  // WORKFLOW OPERATION 4: Payment Evidence Review (Section 9)
+  // WORKFLOW OPERATION 4: Independent Authority Payment Evidence Review
   // ----------------------------------------------------------------------------
+  reviewLibraryPayment(params: {
+    submissionId: string;
+    reviewerId: string;
+    confirm: boolean;
+    remarks?: string;
+  }): PaymentSubmission {
+    return this._reviewPaymentEvidenceForAuthority('library', params);
+  },
+
+  reviewAccountsPayment(params: {
+    submissionId: string;
+    reviewerId: string;
+    confirm: boolean;
+    remarks?: string;
+  }): PaymentSubmission {
+    return this._reviewPaymentEvidenceForAuthority('accounts', params);
+  },
+
+  reviewLabPayment(params: {
+    submissionId: string;
+    reviewerId: string;
+    confirm: boolean;
+    remarks?: string;
+  }): PaymentSubmission {
+    return this._reviewPaymentEvidenceForAuthority('lab', params);
+  },
+
   reviewPaymentEvidence(params: {
     submissionId: string;
     reviewerId: string;
     confirm: boolean;
     remarks?: string;
   }): PaymentSubmission {
+    return this._reviewPaymentEvidenceForAuthority(undefined, params);
+  },
+
+  _reviewPaymentEvidenceForAuthority(
+    expectedAuthority: 'library' | 'accounts' | 'lab' | undefined,
+    params: {
+      submissionId: string;
+      reviewerId: string;
+      confirm: boolean;
+      remarks?: string;
+    }
+  ): PaymentSubmission {
+    return withDecisionLock(`payment:${params.submissionId}`, () => {
     const payments = get<PaymentSubmission[]>(STORAGE_KEYS.PAYMENTS, []);
     const subIdx = payments.findIndex((p) => p.id === params.submissionId);
     if (subIdx === -1) throw new Error('Payment submission not found');
 
     const submission = payments[subIdx];
+    if (expectedAuthority && submission.authority !== expectedAuthority) {
+      throw new Error(
+        `Authority Mismatch: Expected ${expectedAuthority} payment submission but received '${submission.authority}'.`
+      );
+    }
     const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
     const reqIdx = requests.findIndex((r) => r.id === submission.request_id);
     if (reqIdx === -1) throw new Error('Request not found');
@@ -6128,21 +7111,41 @@ export const Engine = {
 
       // Rule 5 & Rule 9: Payment verification MUST NEVER automatically approve the student's clearance!
       if (item) {
-        item.payment_status = 'CONFIRMED';
-        item.status = 'PENDING';
-        item.remarks = `Payment of ₹${submission.amount} verified. Clearance returned to Pending for separate final approval.`;
-        item.updated_at = new Date().toISOString();
-        items[itemIdx] = item;
+        if (String(item.status || '').toUpperCase() !== 'APPROVED') {
+          item.payment_status = 'CONFIRMED';
+          item.status = 'PENDING';
+          item.decision_cycle = (item.decision_cycle || 1) + 1;
+          item.remarks = `Payment of ₹${submission.amount} verified. Clearance returned to Pending for separate final approval.`;
+          item.updated_at = new Date().toISOString();
+          items[itemIdx] = item;
 
-        if (item.authority === 'library') req.library_status = 'PENDING';
-        if (item.authority === 'accounts') req.accounts_status = 'PENDING';
-        if (item.authority === 'lab') req.lab_status = 'PENDING';
-        req.status = this.syncOverallRequestStatus(req, items);
+          if (item.authority === 'library') req.library_status = 'PENDING';
+          if (item.authority === 'accounts') req.accounts_status = 'PENDING';
+          if (item.authority === 'lab') req.lab_status = 'PENDING';
+          req.status = this.syncOverallRequestStatus(req, items);
+        }
       } else {
         req.attendance_shortage_payment_status = 'CONFIRMED';
         req.faculty_status = 'PENDING';
         req.status = 'PENDING_FACULTY_REVIEW';
         req.faculty_remarks = `Department payment of ₹${submission.amount} verified (${submission.transaction_reference || 'receipt verified'}). Separate academic review pending (attendance eligibility rules still apply).`;
+
+        const subjectRecords = this.getSubjectAttendanceRecords();
+        let reopenedShortageSubject = false;
+        subjectRecords.forEach((sub) => {
+          if (sub.request_id === req.id && sub.approval_status === 'REJECTED') {
+            sub.approval_status =
+              sub.status === 'ENTERED' && sub.attendance_percentage !== null
+                ? 'AWAITING_APPROVAL'
+                : 'WAITING_FOR_ATTENDANCE';
+            sub.decision_cycle = (sub.decision_cycle || 1) + 1;
+            sub.updated_at = new Date().toISOString();
+            reopenedShortageSubject = true;
+          }
+        });
+        if (reopenedShortageSubject) {
+          set(STORAGE_KEYS.SUBJECT_ATTENDANCE, subjectRecords);
+        }
       }
       req.updated_at = new Date().toISOString();
 
@@ -6211,6 +7214,7 @@ export const Engine = {
     );
 
     return submission;
+    });
   },
 
   // ----------------------------------------------------------------------------
@@ -6245,10 +7249,18 @@ export const Engine = {
       }
     }
 
+    if (req.hod_status === 'APPROVED' || req.status === 'CLEARED') {
+      throw new Error('Final clearance has already been granted (CLEARED) and cannot be approved or rejected again.');
+    }
+
     if (params.decision === 'approve') {
-      // Rule 4 & 6: HOD approval is strictly impossible until ALL 4 are approved!
+      // Rule 4 & 6: HOD approval is strictly impossible until ALL 4 stages & all subject approvals are approved!
       if (req.faculty_status !== 'APPROVED') {
         throw new Error('Precondition Failed: Faculty verification must be Approved.');
+      }
+      const reqSubjects = this.getSubjectAttendanceForStudent(req.student_id, req.id);
+      if (reqSubjects.length > 0 && reqSubjects.some((s) => s.approval_status !== 'APPROVED')) {
+        throw new Error('Precondition Failed: All required subject teachers must explicitly approve before HOD final clearance.');
       }
       if (req.library_status !== 'APPROVED') {
         throw new Error('Precondition Failed: Library clearance must be Approved.');
@@ -6258,6 +7270,13 @@ export const Engine = {
       }
       if (req.lab_status !== 'APPROVED') {
         throw new Error('Precondition Failed: Laboratory clearance must be Approved.');
+      }
+      const reqItems = this.getClearanceItems().filter((ci) => ci.request_id === req.id);
+      const libDone = reqItems.some((ci) => ci.authority === 'library' && ci.status === 'APPROVED');
+      const accDone = reqItems.some((ci) => ci.authority === 'accounts' && ci.status === 'APPROVED');
+      const labDone = reqItems.some((ci) => ci.authority === 'lab' && ci.status === 'APPROVED');
+      if (!libDone || !accDone || !labDone) {
+        throw new Error('Precondition Failed: Library, Accounts, and Lab clearance tasks must all be routed and Approved before HOD final clearance.');
       }
 
       // Unique Verification ID (Format: CIT-VTU-2026-XXXXXXXX)
@@ -6379,9 +7398,14 @@ export const Engine = {
   },
 
   // ----------------------------------------------------------------------------
-  // WORKFLOW OPERATION 6: Same-Request Resubmission (Section 8)
+  // WORKFLOW OPERATION 6: Scoped Same-Request Resubmission (Section 8)
   // ----------------------------------------------------------------------------
-  resubmitRequest(requestId: string, studentId: string, comments: string): NoDueRequest {
+  resubmitRequest(
+    requestId: string,
+    studentId: string,
+    comments: string,
+    targetAuthority?: 'faculty' | 'library' | 'accounts' | 'lab' | 'hod'
+  ): NoDueRequest {
     const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
     const reqIdx = requests.findIndex((r) => r.id === requestId);
     if (reqIdx === -1) throw new Error('Request not found');
@@ -6392,42 +7416,41 @@ export const Engine = {
     }
 
     const prevStatus = req.status;
-
-    // Record in Resubmission History on SAME request ID
-    const resubmissions = this.getResubmissions();
-    resubmissions.unshift({
-      id: `resub-${Date.now()}`,
-      request_id: requestId,
-      student_id: studentId,
-      resubmitted_stage: prevStatus,
-      student_comments: comments,
-      created_at: new Date().toISOString(),
-    });
-    set(STORAGE_KEYS.RESUBMISSIONS, resubmissions);
-
+    const reopenedAuthorities: ('library' | 'accounts' | 'lab')[] = [];
     const subjectRecords = this.getSubjectAttendanceRecords();
     let reopenedRejectedSubject = false;
-    subjectRecords.forEach((sub) => {
-      if (sub.request_id === requestId && sub.approval_status === 'REJECTED') {
-        sub.approval_status =
-          sub.status === 'ENTERED' && sub.attendance_percentage !== null
-            ? 'AWAITING_APPROVAL'
-            : 'WAITING_FOR_ATTENDANCE';
-        sub.updated_at = new Date().toISOString();
-        reopenedRejectedSubject = true;
-      }
-    });
-    if (reopenedRejectedSubject) {
-      set(STORAGE_KEYS.SUBJECT_ATTENDANCE, subjectRecords);
-    }
 
-    // Reopen ONLY affected clearances while preserving unaffected valid approvals!
-    if (req.faculty_status === 'REJECTED') {
-      req.faculty_status = 'PENDING';
-      req.status = 'SUBMITTED';
-    } else if (reopenedRejectedSubject && req.faculty_status !== 'APPROVED') {
-      req.status = 'PENDING_FACULTY_REVIEW';
-    } else if (req.hod_status === 'REJECTED') {
+    if (targetAuthority === 'library' || targetAuthority === 'accounts' || targetAuthority === 'lab') {
+      const items = this.getClearanceItems();
+      const targetItem = items.find(
+        (ci) => ci.request_id === requestId && ci.authority === targetAuthority
+      );
+      if (!targetItem || String(targetItem.status || '').toUpperCase() !== 'REJECTED') {
+        throw new Error(`No rejected ${targetAuthority} clearance item found to resubmit.`);
+      }
+      const payNorm = String(targetItem.payment_status || 'NOT_REQUIRED').toUpperCase();
+      if (
+        targetItem.payment_required &&
+        !['CONFIRMED', 'VERIFIED_BY_FACULTY', 'NOT_REQUIRED'].includes(payNorm)
+      ) {
+        throw new Error(
+          `Payment evidence must be uploaded and confirmed for ${targetAuthority} clearance before resubmitting.`
+        );
+      }
+
+      targetItem.status = 'PENDING';
+      targetItem.decision_cycle = (targetItem.decision_cycle || 1) + 1;
+      targetItem.updated_at = new Date().toISOString();
+      if (targetAuthority === 'library') req.library_status = 'PENDING';
+      if (targetAuthority === 'accounts') req.accounts_status = 'PENDING';
+      if (targetAuthority === 'lab') req.lab_status = 'PENDING';
+      set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
+      req.status = this.syncOverallRequestStatus(req, items);
+      reopenedAuthorities.push(targetAuthority);
+    } else if (targetAuthority === 'hod') {
+      if (req.hod_status !== 'REJECTED') {
+        throw new Error('HOD final clearance is not currently in Rejected state.');
+      }
       req.hod_status = 'PENDING';
       const prereqsOk =
         req.faculty_status === 'APPROVED' &&
@@ -6436,23 +7459,153 @@ export const Engine = {
         req.lab_status === 'APPROVED';
       req.status = prereqsOk ? 'HOD_REVIEW' : 'IN_REVIEW';
     } else {
-      const items = this.getClearanceItems();
-      items.forEach((item) => {
-        if (item.request_id === requestId && item.status === 'REJECTED') {
-          item.status = 'PENDING';
-          item.updated_at = new Date().toISOString();
-          if (item.authority === 'library') req.library_status = 'PENDING';
-          if (item.authority === 'accounts') req.accounts_status = 'PENDING';
-          if (item.authority === 'lab') req.lab_status = 'PENDING';
+      subjectRecords.forEach((sub) => {
+        if (sub.request_id === requestId && sub.approval_status === 'REJECTED') {
+          sub.approval_status =
+            sub.status === 'ENTERED' && sub.attendance_percentage !== null
+              ? 'AWAITING_APPROVAL'
+              : 'WAITING_FOR_ATTENDANCE';
+          sub.decision_cycle = (sub.decision_cycle || 1) + 1;
+          sub.updated_at = new Date().toISOString();
+          reopenedRejectedSubject = true;
         }
       });
-      set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
-      req.status = this.syncOverallRequestStatus(req, items);
+      if (reopenedRejectedSubject) {
+        set(STORAGE_KEYS.SUBJECT_ATTENDANCE, subjectRecords);
+      }
+
+      if (targetAuthority === 'faculty' && req.faculty_status !== 'REJECTED' && !reopenedRejectedSubject) {
+        throw new Error('No rejected faculty review or subject attendance found to resubmit.');
+      }
+
+      // Reopen ONLY affected clearances while preserving unaffected valid approvals!
+      if (req.faculty_status === 'REJECTED') {
+        req.faculty_status = 'PENDING';
+        req.status = 'PENDING_FACULTY_REVIEW';
+      } else if (reopenedRejectedSubject && req.faculty_status !== 'APPROVED') {
+        req.status = 'PENDING_FACULTY_REVIEW';
+      } else if (req.hod_status === 'REJECTED' && !targetAuthority) {
+        req.hod_status = 'PENDING';
+        const prereqsOk =
+          req.faculty_status === 'APPROVED' &&
+          req.library_status === 'APPROVED' &&
+          req.accounts_status === 'APPROVED' &&
+          req.lab_status === 'APPROVED';
+        req.status = prereqsOk ? 'HOD_REVIEW' : 'IN_REVIEW';
+      } else {
+        const items = this.getClearanceItems();
+        items.forEach((item) => {
+          if (item.request_id === requestId && item.status === 'REJECTED') {
+            const payNorm = String(item.payment_status || 'NOT_REQUIRED').toUpperCase();
+            if (
+              item.payment_required &&
+              !['CONFIRMED', 'VERIFIED_BY_FACULTY', 'NOT_REQUIRED'].includes(payNorm)
+            ) {
+              return;
+            }
+            item.status = 'PENDING';
+            item.decision_cycle = (item.decision_cycle || 1) + 1;
+            item.updated_at = new Date().toISOString();
+            if (item.authority === 'library') {
+              req.library_status = 'PENDING';
+              reopenedAuthorities.push('library');
+            }
+            if (item.authority === 'accounts') {
+              req.accounts_status = 'PENDING';
+              reopenedAuthorities.push('accounts');
+            }
+            if (item.authority === 'lab') {
+              req.lab_status = 'PENDING';
+              reopenedAuthorities.push('lab');
+            }
+          }
+        });
+        set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
+        req.status = this.syncOverallRequestStatus(req, items);
+      }
     }
+
+    // Record in Resubmission History on SAME request ID
+    const resubmissions = this.getResubmissions();
+    resubmissions.unshift({
+      id: `resub-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+      request_id: requestId,
+      student_id: studentId,
+      target_authority:
+        targetAuthority ||
+        (reopenedAuthorities.length === 1 ? reopenedAuthorities[0] : reopenedRejectedSubject ? 'faculty' : undefined),
+      resubmitted_stage: prevStatus,
+      student_comments: comments,
+      created_at: new Date().toISOString(),
+    });
+    set(STORAGE_KEYS.RESUBMISSIONS, resubmissions);
 
     req.updated_at = new Date().toISOString();
     requests[reqIdx] = req;
     set(STORAGE_KEYS.REQUESTS, requests);
+
+    const profiles = this.getProfiles();
+    const student = profiles.find((p) => p.id === studentId);
+    const verifiedStaff = profiles.filter(
+      (p) => p.is_active && p.is_verified !== false && p.verification_status === 'VERIFIED'
+    );
+
+    reopenedAuthorities.forEach((auth) => {
+      if (auth === 'library') {
+        verifiedStaff
+          .filter((p) => p.role === 'library_staff')
+          .forEach((u) => {
+            this.createNotification(
+              u.id,
+              'Library Clearance Resubmitted',
+              `${student?.full_name || 'Student'} (${req.request_code}) resubmitted Library clearance: ${comments}`,
+              'action_required',
+              '/clearance/library'
+            );
+          });
+      } else if (auth === 'accounts') {
+        verifiedStaff
+          .filter((p) => p.role === 'accounts_staff')
+          .forEach((u) => {
+            this.createNotification(
+              u.id,
+              'Accounts Clearance Resubmitted',
+              `${student?.full_name || 'Student'} (${req.request_code}) resubmitted Accounts clearance: ${comments}`,
+              'action_required',
+              '/clearance/accounts'
+            );
+          });
+      } else if (auth === 'lab') {
+        verifiedStaff
+          .filter((p) => p.role === 'lab_staff' && this.isDepartmentMatch(p.department_id || p.department, req.department))
+          .forEach((u) => {
+            this.createNotification(
+              u.id,
+              'Lab Clearance Resubmitted',
+              `${student?.full_name || 'Student'} (${req.request_code}) resubmitted Lab clearance: ${comments}`,
+              'action_required',
+              '/clearance/lab'
+            );
+          });
+      }
+    });
+
+    if (reopenedRejectedSubject || targetAuthority === 'faculty') {
+      const targetFacIds = req.assigned_faculty_ids?.length
+        ? req.assigned_faculty_ids
+        : req.assigned_faculty_id
+        ? [req.assigned_faculty_id]
+        : [];
+      targetFacIds.forEach((fid) => {
+        this.createNotification(
+          fid,
+          'Student Resubmitted Academic Task',
+          `${student?.full_name || 'Student'} (${req.request_code}) resubmitted corrective academic details: ${comments}`,
+          'action_required',
+          '/faculty'
+        );
+      });
+    }
 
     this.logAudit(
       studentId,
@@ -6461,7 +7614,11 @@ export const Engine = {
       'no_due_requests',
       requestId,
       { status: prevStatus },
-      { status: req.status, comments }
+      {
+        status: req.status,
+        target_authority: targetAuthority || reopenedAuthorities.join(',') || 'faculty',
+        comments,
+      }
     );
 
     return this.getRequestById(requestId)!;

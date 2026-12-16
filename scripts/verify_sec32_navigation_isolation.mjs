@@ -297,8 +297,10 @@ async function runTests() {
     });
   });
 
-  Engine.verifyFacultyApproval(cseReq.id, cseFaculty2.id, 'CSE Academic verification approved.');
-  Engine.verifyFacultyApproval(meReq.id, meFaculty.id, 'ME Academic verification approved.');
+  check('CSE & ME requests automatically routed to departmental desks once all subjects approved',
+    Engine.getRequestById(cseReq.id)?.faculty_status === 'APPROVED' &&
+    Engine.getRequestById(meReq.id)?.faculty_status === 'APPROVED'
+  );
 
   // Fetch Lab clearance data for CSE Lab Staff
   const cseLabData = await api.getAuthorityClearanceData('lab', cseLabStaff.id);

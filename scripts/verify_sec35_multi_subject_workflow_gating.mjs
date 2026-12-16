@@ -360,13 +360,9 @@ async function runTests() {
     acadProg4.is_eligible === true
   );
 
-  // Primary Academic Advisor conducts academic verification -> SUCCEEDS!
-  const req1Approved = Engine.verifyFacultyApproval(
-    req1.id,
-    academicAdvisor.id,
-    'All subject attendance records verified and approved by respective teachers.'
-  );
-  check('Academic verification successfully approved',
+  // Academic verification auto-completes once Teacher C approves -> advances to IN_REVIEW!
+  const req1Approved = Engine.getRequestById(req1.id);
+  check('Academic verification automatically approved once all 3 teachers approved',
     req1Approved.faculty_status === 'APPROVED' &&
     req1Approved.status === 'IN_REVIEW'
   );
@@ -530,19 +526,15 @@ async function runTests() {
   }
   check('Direct academic verification bypass denied', test7BypassDirectVerify);
 
-  // Direct backend call 2: Call processClearanceDecision for Accounts or Library to jump over attendance
+  // Direct backend call 2: Call routeRequestToDepartments directly to jump over attendance
   const req3LibItem = Engine.getClearanceItems().find((ci) => ci.request_id === req3.id && ci.authority === 'library');
+  check('Unapproved req3 has zero premature department clearance items', !req3LibItem);
   let test7BypassDownstream = false;
   try {
-    Engine.processClearanceDecision({
-      itemId: req3LibItem.id,
-      reviewerId: libStaff.id,
-      decision: 'approve',
-      remarks: 'Attempting downstream bypass',
-    });
+    Engine.routeRequestToDepartments(req3.id, academicAdvisor.id);
   } catch (err) {
     test7BypassDownstream = true;
-    check('Direct downstream clearance bypass blocked by server gate', err.message.includes('Clearance Review Blocked'));
+    check('Direct downstream routing bypass blocked by server gate', err.message.includes('Department Routing Blocked'));
   }
   check('Acceptance Test 7 PASS: Direct backend bypass attempts are denied at trusted layer', test7BypassDownstream);
 

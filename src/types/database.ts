@@ -65,13 +65,46 @@ export type PaymentStatus =
   | 'screenshot_uploaded'
   | 'verified_by_faculty';
 
-export type RejectionCategoryType =
-  | 'no_assignment'
-  | 'attendance_shortage'
-  | 'other'
-  | 'assignment_pending';
+export type FacultyRejectionCategory = 'no_assignment' | 'attendance_shortage' | 'other' | 'assignment_pending';
 
-export const REJECTION_REASON_OPTIONS: { value: RejectionCategoryType; label: string; description: string }[] = [
+export type LibraryRejectionCategory =
+  | 'overdue_books'
+  | 'library_fine_due'
+  | 'library_card_pending'
+  | 'other'
+  | 'no_assignment'
+  | 'attendance_shortage';
+
+export type AccountsRejectionCategory =
+  | 'tuition_fee_due'
+  | 'exam_or_misc_fee_due'
+  | 'fee_receipt_unverified'
+  | 'other'
+  | 'no_assignment'
+  | 'attendance_shortage';
+
+export type LabRejectionCategory =
+  | 'unreturned_equipment'
+  | 'lab_breakage_due'
+  | 'incomplete_lab_record'
+  | 'other'
+  | 'no_assignment'
+  | 'attendance_shortage';
+
+export type RejectionCategoryType =
+  | FacultyRejectionCategory
+  | LibraryRejectionCategory
+  | AccountsRejectionCategory
+  | LabRejectionCategory;
+
+export interface RejectionReasonOption {
+  value: RejectionCategoryType;
+  label: string;
+  description: string;
+  requiresFineDefault?: boolean;
+}
+
+export const REJECTION_REASON_OPTIONS: RejectionReasonOption[] = [
   {
     value: 'no_assignment',
     label: 'No Assignment',
@@ -89,6 +122,88 @@ export const REJECTION_REASON_OPTIONS: { value: RejectionCategoryType; label: st
   },
 ];
 
+export const LIBRARY_REJECTION_REASON_OPTIONS: RejectionReasonOption[] = [
+  {
+    value: 'overdue_books',
+    label: 'Unreturned / Overdue Library Books',
+    description: 'Borrowed textbooks, reference volumes, or journals have not been returned to Central Library.',
+  },
+  {
+    value: 'library_fine_due',
+    label: 'Pending Library Fine / Damaged Book Dues',
+    description: 'Outstanding overdue book fine or damaged material settlement required.',
+    requiresFineDefault: true,
+  },
+  {
+    value: 'library_card_pending',
+    label: 'Library Borrowings / Card Verification Pending',
+    description: 'Library ID / borrowing ledger check or reference material sign-off pending.',
+  },
+  {
+    value: 'other',
+    label: 'Other',
+    description: 'Specify another Library clearance rejection reason with mandatory explanation.',
+  },
+];
+
+export const ACCOUNTS_REJECTION_REASON_OPTIONS: RejectionReasonOption[] = [
+  {
+    value: 'tuition_fee_due',
+    label: 'Pending Tuition / Semester Fee Balance',
+    description: 'Outstanding semester tuition fee balance requires payment & verification.',
+    requiresFineDefault: true,
+  },
+  {
+    value: 'exam_or_misc_fee_due',
+    label: 'Examination / Miscellaneous Fee Dues',
+    description: 'Examination, hostel, transport, or institutional fee dues remaining.',
+    requiresFineDefault: true,
+  },
+  {
+    value: 'fee_receipt_unverified',
+    label: 'Fee Challan / Scholarship Reconciliation Pending',
+    description: 'Submitted payment challan, UTR reference, or scholarship adjustment requires reconciliation.',
+  },
+  {
+    value: 'other',
+    label: 'Other',
+    description: 'Specify another Accounts clearance rejection reason with mandatory explanation.',
+  },
+];
+
+export const LAB_REJECTION_REASON_OPTIONS: RejectionReasonOption[] = [
+  {
+    value: 'unreturned_equipment',
+    label: 'Unreturned Lab Equipment / Apparatus',
+    description: 'Issued laboratory hardware, glassware, instruments, or kits remain unreturned.',
+  },
+  {
+    value: 'lab_breakage_due',
+    label: 'Damaged Hardware / Lab Breakage Dues Pending',
+    description: 'Laboratory equipment breakage or consumable dues require payment & verification.',
+    requiresFineDefault: true,
+  },
+  {
+    value: 'incomplete_lab_record',
+    label: 'Incomplete Lab Record / Observation Manual',
+    description: 'Departmental laboratory record verification or manual sign-off is incomplete.',
+  },
+  {
+    value: 'other',
+    label: 'Other',
+    description: 'Specify another Laboratory clearance rejection reason with mandatory explanation.',
+  },
+];
+
+export function getRejectionReasonOptionsForAuthority(
+  authority?: AuthorityType | 'hod' | 'faculty'
+): RejectionReasonOption[] {
+  if (authority === 'library') return LIBRARY_REJECTION_REASON_OPTIONS;
+  if (authority === 'accounts') return ACCOUNTS_REJECTION_REASON_OPTIONS;
+  if (authority === 'lab') return LAB_REJECTION_REASON_OPTIONS;
+  return REJECTION_REASON_OPTIONS;
+}
+
 export function formatRejectionCategoryLabel(category?: string): string {
   switch ((category || '').toLowerCase()) {
     case 'no_assignment':
@@ -96,6 +211,24 @@ export function formatRejectionCategoryLabel(category?: string): string {
       return 'No Assignment';
     case 'attendance_shortage':
       return 'Attendance Shortage';
+    case 'overdue_books':
+      return 'Unreturned / Overdue Library Books';
+    case 'library_fine_due':
+      return 'Pending Library Fine / Damaged Book Dues';
+    case 'library_card_pending':
+      return 'Library Borrowings / Card Verification Pending';
+    case 'tuition_fee_due':
+      return 'Pending Tuition / Semester Fee Balance';
+    case 'exam_or_misc_fee_due':
+      return 'Examination / Miscellaneous Fee Dues';
+    case 'fee_receipt_unverified':
+      return 'Fee Challan / Scholarship Reconciliation Pending';
+    case 'unreturned_equipment':
+      return 'Unreturned Lab Equipment / Apparatus';
+    case 'lab_breakage_due':
+      return 'Damaged Hardware / Lab Breakage Dues Pending';
+    case 'incomplete_lab_record':
+      return 'Incomplete Lab Record / Observation Manual';
     case 'other':
       return 'Other';
     default:
@@ -149,6 +282,8 @@ export interface TeacherSubjectInput {
   subject_id?: string;
   subject_code?: string;
   subject_name: string;
+  department_id?: string;
+  department_name?: string;
   semester: number;
   academic_year?: string;
 }
@@ -248,10 +383,13 @@ export interface StaffSubjectAssignment {
   subject_code: string;
   subject_name: string;
   department_id: string;
+  department_name?: string;
   semester: number;
   academic_year: string;
   is_active?: boolean;
+  assigned_by?: string;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface SubjectTeacherSelection {
@@ -262,9 +400,21 @@ export interface SubjectTeacherSelection {
   faculty_name?: string;
 }
 
+export interface StudentTeacherOption {
+  id: string;
+  role: 'faculty';
+  full_name: string;
+  designation?: string;
+  department: string;
+  department_id?: string;
+  is_active: boolean;
+  is_verified: boolean;
+  verification_status: VerificationStatus;
+}
+
 export interface EligibleSubjectWithTeachers {
   subject: Subject;
-  teachers: UserProfile[];
+  teachers: StudentTeacherOption[];
 }
 
 export interface StudentSubjectEnrollment {
@@ -323,6 +473,7 @@ export interface TeacherApprovalDecision {
   classes_attended?: number;
   remarks?: string;
   rejection_category?: RejectionCategoryType;
+  cycle?: number;
   decided_at: string;
   created_at: string;
 }
@@ -376,6 +527,7 @@ export interface SubjectAttendanceRecord {
   remarks?: string;
   entered_at?: string;
   entered_by?: string;
+  decision_cycle?: number;
   updated_at: string;
 }
 
@@ -427,10 +579,22 @@ export interface PaymentQrConfig {
   updated_at: string;
 }
 
+export const CENTRAL_LIBRARY_UNIT = {
+  id: 'central-library',
+  name: 'Central Library',
+} as const;
+
+export const CENTRAL_ACCOUNTS_UNIT = {
+  id: 'central-accounts',
+  name: 'Central Accounts',
+} as const;
+
 export interface ClearanceItem {
   id: string;
   request_id: string;
   authority: AuthorityType;
+  department_id?: string;
+  department_name?: string;
   status: StageStatus;
   remarks?: string;
   reviewed_by?: string;
@@ -445,7 +609,29 @@ export interface ClearanceItem {
   payment_status: PaymentStatus;
   responsible_payment_authority: 'faculty' | 'authority' | 'department';
   latest_submission?: PaymentSubmission;
+  decision_cycle?: number;
   updated_at: string;
+}
+
+export interface ClearanceDecisionRecord {
+  id: string;
+  request_id: string;
+  request_code?: string;
+  clearance_item_id: string;
+  authority: 'library' | 'accounts' | 'lab';
+  department?: string;
+  student_id: string;
+  student_name?: string;
+  student_code?: string;
+  reviewer_id: string;
+  reviewer_name: string;
+  decision: 'APPROVED' | 'REJECTED';
+  rejection_category?: RejectionCategoryType;
+  remarks?: string;
+  current_task_status?: StageStatus;
+  cycle?: number;
+  decided_at: string;
+  created_at: string;
 }
 
 export interface PaymentSubmission {
@@ -498,6 +684,7 @@ export interface ResubmissionHistoryItem {
   id: string;
   request_id: string;
   student_id: string;
+  target_authority?: 'faculty' | 'library' | 'accounts' | 'lab' | 'hod';
   resubmitted_stage: string;
   student_comments: string;
   created_at: string;
@@ -551,6 +738,8 @@ export interface NoDueRequest {
   faculty_status: StageStatus;
   faculty_remarks?: string;
   faculty_reviewed_at?: string;
+  faculty_auto_routed?: boolean;
+  departments_routed_at?: string;
   attendance_percentage?: number | null;
   attendance_status?: AttendanceStatusType;
   attendance_calculation_method?: 'WEIGHTED_CLASS_COUNT' | 'AVERAGE_PERCENTAGE';
@@ -648,7 +837,13 @@ export function getAuditActivityCategory(action?: string): AuditCategoryType {
     return 'subject_assignment';
   }
   if (act.includes('REASSIGN')) return 'teacher_reassignment';
-  if (act.includes('SUBMIT_CLEARANCE_REQUEST') || act.includes('RESUBMIT_NO_DUE_REQUEST')) return 'clearance_request';
+  if (
+    act.includes('SUBMIT_CLEARANCE_REQUEST') ||
+    act.includes('RESUBMIT_NO_DUE_REQUEST') ||
+    act.includes('AUTO_ROUTE_DEPARTMENTS')
+  ) {
+    return 'clearance_request';
+  }
   if (act.includes('FINAL_NO_DUE_CLEARED') || act.includes('HOD_CLEARANCE')) return 'hod_clearance';
   if (act.includes('REJECT')) return 'rejection';
   if (act.includes('QR')) return 'qr_management';
@@ -686,6 +881,7 @@ export function formatAuditActionLabel(action?: string): string {
     REMOVE_TEACHER_SUBJECT_ASSIGNMENT: 'Teacher Subject Assignment Removed',
     STAFF_RESPONSIBILITIES_UPDATED: 'Staff Responsibilities / Subjects Updated',
     SUBMIT_CLEARANCE_REQUEST: 'Clearance Request Created',
+    AUTO_ROUTE_DEPARTMENTS: 'Automatic Routing to Library, Accounts & Lab',
     RESUBMIT_NO_DUE_REQUEST: 'Clearance Request Resubmitted',
     ENTER_SUBJECT_ATTENDANCE: 'Subject Attendance Entered',
     UPDATE_ATTENDANCE_RECORD: 'Attendance Record Updated',

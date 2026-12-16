@@ -410,17 +410,11 @@ async function runTests() {
     girishDash.pendingSubjectTasks[0].subject_name === cnEntry.subject.name
   );
 
-  console.log('\n--- TEST GROUP 6: Pre-Review Teacher Reassignment & Completed Stage Continuity ---');
+  console.log('\n--- TEST GROUP 6: Pre-Review Teacher Reassignment & Request ID Continuity ---');
   // Student changes OS teacher from Anitha to Chaitra BEFORE review begins, keeping Ramesh & Girish
-  const libItemBefore = createdReq.clearance_items.find((c) => c.authority === 'library');
-  Engine.updateClearanceItem({
-    id: libItemBefore.id,
-    status: 'APPROVED',
-    remarks: 'Pre-cleared library test continuity',
-    reviewed_by: libStaff.id,
-    reviewed_by_name: libStaff.full_name,
-    reviewed_at: new Date().toISOString(),
-  });
+  check('No premature department clearance items before faculty review completes',
+    (createdReq.clearance_items || []).length === 0
+  );
 
   const reassignRes = await api.reassignTeacher({
     requestId: createdReq.id,
@@ -434,9 +428,9 @@ async function runTests() {
     reason: 'Prefer Dr. Chaitra for OS batch A',
   });
 
-  check('Reassignment preserved request ID & did NOT restart completed Library approval',
+  check('Reassignment preserved request ID cleanly without restarting workflow',
     reassignRes.request.id === createdReq.id &&
-    reassignRes.request.clearance_items.find((c) => c.authority === 'library')?.status === 'APPROVED'
+    reassignRes.request.request_code === createdReq.request_code
   );
 
   const chaitraAfterReassign = await api.getFacultyDashboardData(profChaitra.id);
@@ -502,15 +496,22 @@ async function runTests() {
   });
   await api.approveSubjectAttendance(cnRec.id, profGirish.id, 'CN Approved.');
 
-  // Overall Faculty Verification succeeds once all 3 teachers approved
-  const afterFac = await api.verifyFacultyApproval(createdReq.id, profChaitra.id, 'All 3 subject approvals verified.');
-  check('Academic Verification transitions to APPROVED once all 3 assigned teachers approve',
+  // Overall Faculty Verification automatically completes once all 3 teachers approved
+  const afterFac = Engine.getRequestById(createdReq.id);
+  check('Academic Verification automatically transitions to APPROVED once all 3 assigned teachers approve',
     afterFac.faculty_status === 'APPROVED' && afterFac.status === 'IN_REVIEW'
   );
 
-  // Downstream Accounts & Lab clearances (Library already approved earlier)
+  // Downstream Library, Accounts & Lab clearances automatically routed
+  const libItem = afterFac.clearance_items.find((c) => c.authority === 'library');
   const accItem = afterFac.clearance_items.find((c) => c.authority === 'accounts');
   const labItem = afterFac.clearance_items.find((c) => c.authority === 'lab');
+  await api.processClearanceDecision({
+    itemId: libItem.id,
+    reviewerId: libStaff.id,
+    decision: 'approve',
+    remarks: 'Library cleared',
+  });
   await api.processClearanceDecision({
     itemId: accItem.id,
     reviewerId: accStaff.id,

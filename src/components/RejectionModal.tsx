@@ -9,6 +9,7 @@ import { api } from '../services/api';
 import {
   RejectionCategoryType,
   PaymentQrConfig,
+  RejectionReasonOption,
   REJECTION_REASON_OPTIONS,
 } from '../types/database';
 import { AlertTriangle, X, DollarSign, QrCode, FileText, Building2, ShieldAlert } from 'lucide-react';
@@ -22,6 +23,7 @@ interface RejectionModalProps {
   departmentQr?: PaymentQrConfig | null;
   isClearanceAuthority?: boolean;
   availableQrs?: PaymentQrConfig[];
+  reasonOptions?: RejectionReasonOption[];
   onSubmit: (data: {
     category: RejectionCategoryType;
     explanation: string;
@@ -41,6 +43,7 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
   departmentQr = null,
   isClearanceAuthority = false,
   availableQrs = [],
+  reasonOptions = REJECTION_REASON_OPTIONS,
   onSubmit,
 }) => {
   const [category, setCategory] = useState<RejectionCategoryType | ''>('');
@@ -228,6 +231,22 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
                 if (nextCategory !== 'other') {
                   setExplanation('');
                 }
+                const matchedOpt = reasonOptions.find((opt) => opt.value === nextCategory);
+                if (isClearanceAuthority && matchedOpt?.requiresFineDefault) {
+                  setPaymentRequired(true);
+                  const fallbackQr =
+                    availableQrs.find((q) => q.is_active) ||
+                    (activeCommonQr ? activeCommonQr : undefined);
+                  if (fallbackQr && !selectedQrId) {
+                    setSelectedQrId(fallbackQr.id);
+                  }
+                  const presetAmt = fallbackQr?.payment_amount ?? fallbackQr?.default_amount;
+                  if (!amount && presetAmt && presetAmt > 0) {
+                    setAmount(String(presetAmt));
+                  }
+                } else if (nextCategory !== 'attendance_shortage') {
+                  setPaymentRequired(false);
+                }
               }}
               required
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-rose-500 transition"
@@ -235,7 +254,7 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
               <option value="" disabled>
                 -- Select Rejection Reason --
               </option>
-              {REJECTION_REASON_OPTIONS.map((opt) => (
+              {reasonOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
@@ -360,14 +379,21 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
                         onChange={(e) => setSelectedQrId(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
                       >
-                        {availableQrs.length === 0 ? (
+                        {availableQrs.length === 0 && !activeCommonQr ? (
                           <option value="">No active QR configured</option>
                         ) : (
-                          availableQrs.map((q) => (
-                            <option key={q.id} value={q.id}>
-                              {q.title} ({q.upi_id})
-                            </option>
-                          ))
+                          <>
+                            {activeCommonQr && (
+                              <option value={activeCommonQr.id}>
+                                {activeCommonQr.title} ({activeCommonQr.upi_id})
+                              </option>
+                            )}
+                            {availableQrs.map((q) => (
+                              <option key={q.id} value={q.id}>
+                                {q.title} ({q.upi_id})
+                              </option>
+                            ))}
+                          </>
                         )}
                       </select>
                     </div>
