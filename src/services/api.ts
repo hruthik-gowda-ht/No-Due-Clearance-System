@@ -1295,6 +1295,35 @@ export const api = {
     return Engine.getAuditLogs();
   },
 
+  async getAuditLogById(logId: string, adminId: string): Promise<AuditLog> {
+    if (isLiveSupabaseConfigured) {
+      const caller = adminId ? Engine.getProfileById(adminId) : undefined;
+      if (!caller || caller.role !== 'admin' || !caller.is_active) {
+        throw new Error('Unauthorized: Only active System Administrators may inspect detailed audit log records.');
+      }
+      const cleanId = typeof logId === 'string' ? logId.trim() : '';
+      if (!cleanId) {
+        throw new Error('Audit log ID is missing or invalid.');
+      }
+      const { data, error } = await supabase
+        .from('audit_logs')
+        .select('*')
+        .eq('id', cleanId)
+        .maybeSingle();
+      if (error) {
+        throw new Error(error.message || 'Failed to retrieve audit log details from database.');
+      }
+      if (data) {
+        return {
+          ...(data as AuditLog),
+          previous_state: Engine.parseAuditStateValue((data as any).previous_state),
+          new_state: Engine.parseAuditStateValue((data as any).new_state),
+        };
+      }
+    }
+    return Engine.getAuditLogById(logId, adminId);
+  },
+
   // ----------------------------------------------------------------------------
   // ADMIN MODULE (Section 4, 11, 13)
   // ----------------------------------------------------------------------------

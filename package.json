@@ -25,7 +25,8 @@
     "verify:department-workflows": "npx tsx scripts/verify_department_workflows.mjs",
     "verify:auto-routing": "npx tsx scripts/verify_automatic_department_routing.mjs",
     "verify:independent-staff": "npx tsx scripts/verify_independent_staff_workflows.mjs",
-    "verify:faculty-privacy": "npx tsx scripts/verify_faculty_privacy_and_assignments.mjs"
+    "verify:faculty-privacy": "npx tsx scripts/verify_faculty_privacy_and_assignments.mjs",
+    "verify:audit-inspect": "npx tsx scripts/verify_audit_inspect.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

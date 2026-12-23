@@ -197,6 +197,15 @@
   50% { opacity: 0.6; }
 }
 
+@keyframes fadeInOpacity {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes fadeInUp {
   from {
     opacity: 0;
@@ -204,7 +213,7 @@
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -215,7 +224,7 @@
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: none;
   }
 }
 
@@ -232,11 +241,11 @@
 }
 
 .animate-in.fade-in {
-  animation: fadeInUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: fadeInOpacity 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-in.zoom-in-95 {
-  animation: zoomInSoft 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: zoomInSoft 0.28s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .animate-in.shake {
