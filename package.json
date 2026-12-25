@@ -26,7 +26,11 @@
     "verify:auto-routing": "npx tsx scripts/verify_automatic_department_routing.mjs",
     "verify:independent-staff": "npx tsx scripts/verify_independent_staff_workflows.mjs",
     "verify:faculty-privacy": "npx tsx scripts/verify_faculty_privacy_and_assignments.mjs",
-    "verify:audit-inspect": "npx tsx scripts/verify_audit_inspect.mjs"
+    "verify:audit-inspect": "npx tsx scripts/verify_audit_inspect.mjs",
+    "verify:new-student-teachers": "npx tsx scripts/verify_new_student_teacher_visibility.mjs",
+    "verify:multi-teachers-same-subject": "npx tsx scripts/verify_multi_teachers_same_subject.mjs",
+    "verify:faculty-scope": "npx tsx scripts/verify_faculty_dashboard_teacher_scope.mjs",
+    "verify:self-assign-hod": "npx tsx scripts/verify_faculty_self_assignment_and_hod_teaching.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

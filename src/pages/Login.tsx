@@ -12,6 +12,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { api } from '../services/api';
 import { Engine } from '../services/store';
 import { Department, UserRole, TeacherSubjectInput } from '../types/database';
 import { TeacherSubjectAssignmentsEditor } from '../components/TeacherSubjectAssignmentsEditor';
@@ -136,18 +137,33 @@ export const Login: React.FC<LoginProps> = ({ defaultMode }) => {
   const staffRegPasswordEval = evaluatePasswordPolicy(staffRegPassword);
 
   useEffect(() => {
-    try {
-      const rawDepts = Engine.getDepartments();
+    let active = true;
+    const applyDepts = (rawDepts: Department[]) => {
+      if (!active) return;
       const depts = Array.isArray(rawDepts) ? rawDepts.filter((d) => d && d.is_active) : [];
       setDepartments(depts);
       if (depts.length > 0) {
-        if (!regDepartmentId) setRegDepartmentId(depts[0].id);
-        if (!staffRegDeptId) setStaffRegDeptId(depts[0].id);
+        setRegDepartmentId((prev) => (prev && depts.some((d) => d.id === prev) ? prev : depts[0].id));
+        setStaffRegDeptId((prev) => (prev && depts.some((d) => d.id === prev) ? prev : depts[0].id));
       }
+    };
+    try {
+      applyDepts(Engine.getDepartments());
+      api
+        .getDepartments()
+        .then((remoteDepts) => {
+          if (Array.isArray(remoteDepts) && remoteDepts.length > 0) {
+            applyDepts(remoteDepts);
+          }
+        })
+        .catch(() => {});
     } catch (err) {
       console.warn('Failed to load departments on login screen:', err);
       setDepartments([]);
     }
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Sync default responsibilities when staff category changes

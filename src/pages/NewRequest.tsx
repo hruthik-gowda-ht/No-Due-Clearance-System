@@ -34,15 +34,21 @@ export const NewRequest: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
 
+  const normalizeYearStr = (val?: string) =>
+    String(val || '2026-2027')
+      .trim()
+      .replace(/[\u2010-\u2015\u2212]/g, '-')
+      .replace(/\s+/g, '');
+
   // Step 1 & 2: Academic Period Selections
   const [academicPeriods, setAcademicPeriods] = useState<AcademicPeriod[]>([]);
-  const [academicYear, setAcademicYear] = useState<string>(user?.academic_year || '2026-2027');
+  const [academicYear, setAcademicYear] = useState<string>(normalizeYearStr(user?.academic_year || '2026-2027'));
   const [semester, setSemester] = useState<number | ''>(user?.semester || 5);
 
   // Step 3 & 4: Dynamic Subjects & Eligible Teachers
   const [applicableEntries, setApplicableEntries] = useState<EligibleSubjectWithTeachers[]>([]);
   const [selectedSubjectKeys, setSelectedSubjectKeys] = useState<string[]>([]);
-  const [subjectTeacherMap, setSubjectTeacherMap] = useState<Record<string, string>>({});
+  const [subjectTeacherMap, setSubjectTeacherMap] = useState<Record<string, string[]>>({});
   const [subjectSearch, setSubjectSearch] = useState('');
   const [isLoadingSubjects, setIsLoadingSubjects] = useState(false);
   const [subjectLoadError, setSubjectLoadError] = useState<string | null>(null);
@@ -57,9 +63,15 @@ export const NewRequest: React.FC = () => {
 
   useEffect(() => {
     if (user && user.role === 'student') {
+      if (user.academic_year) {
+        setAcademicYear(normalizeYearStr(user.academic_year));
+      }
+      if (user.semester) {
+        setSemester(user.semester);
+      }
       loadInitialMetadata();
     }
-  }, [user]);
+  }, [user?.id]);
 
   useEffect(() => {
     if (user && user.role === 'student') {
@@ -98,7 +110,8 @@ export const NewRequest: React.FC = () => {
       const entries = await api.getSubjectsWithEligibleTeachers(
         user.department_id || user.department,
         Number(semester),
-        academicYear
+        normalizeYearStr(academicYear),
+        user.department
       );
       setApplicableEntries(entries);
 
@@ -106,11 +119,14 @@ export const NewRequest: React.FC = () => {
       const validKeys = new Set(entries.map((e) => e.subject.id));
       setSelectedSubjectKeys((prev) => prev.filter((k) => validKeys.has(k)));
       setSubjectTeacherMap((prev) => {
-        const next: Record<string, string> = {};
+        const next: Record<string, string[]> = {};
         entries.forEach((e) => {
-          const prevTeacherId = prev[e.subject.id];
-          if (prevTeacherId && e.teachers.some((t) => t.id === prevTeacherId)) {
-            next[e.subject.id] = prevTeacherId;
+          const prevIds = prev[e.subject.id] || [];
+          const validIds = Array.from(
+            new Set(prevIds.filter((tid) => e.teachers.some((t) => t.id === tid)))
+          );
+          if (validIds.length > 0) {
+            next[e.subject.id] = validIds;
           }
         });
         return next;
@@ -126,9 +142,9 @@ export const NewRequest: React.FC = () => {
   const academicYearOptions = useMemo(() => {
     const years = new Set<string>(['2026-2027', '2025-2026', '2024-2025']);
     academicPeriods.forEach((p) => {
-      if (p.academic_year) years.add(p.academic_year);
+      if (p.academic_year) years.add(normalizeYearStr(p.academic_year));
     });
-    if (user?.academic_year) years.add(user.academic_year);
+    if (user?.academic_year) years.add(normalizeYearStr(user.academic_year));
     return Array.from(years).sort().reverse();
   }, [academicPeriods, user?.academic_year]);
 
@@ -155,8 +171,8 @@ export const NewRequest: React.FC = () => {
   const entriesMissingTeacher = useMemo(
     () =>
       selectedEntries.filter((e) => {
-        const chosenId = subjectTeacherMap[e.subject.id];
-        return !chosenId || !e.teachers.some((t) => t.id === chosenId);
+        const chosenIds = subjectTeacherMap[e.subject.id] || [];
+        return chosenIds.filter((tid) => e.teachers.some((t) => t.id === tid)).length === 0;
       }),
     [selectedEntries, subjectTeacherMap]
   );
@@ -174,9 +190,11 @@ export const NewRequest: React.FC = () => {
   const uniqueSelectedTeachers = useMemo(() => {
     const seen = new Map<string, string>();
     selectedEntries.forEach((e) => {
-      const tid = subjectTeacherMap[e.subject.id];
-      const t = e.teachers.find((teacher) => teacher.id === tid);
-      if (t) seen.set(t.id, t.full_name);
+      const tids = subjectTeacherMap[e.subject.id] || [];
+      tids.forEach((tid) => {
+        const t = e.teachers.find((teacher) => teacher.id === tid);
+        if (t) seen.set(t.id, t.full_name);
+      });
     });
     return Array.from(seen.entries()).map(([id, name]) => ({ id, name }));
   }, [selectedEntries, subjectTeacherMap]);
@@ -216,12 +234,19 @@ export const NewRequest: React.FC = () => {
     setSubjectTeacherMap({});
   };
 
-  const handleAssignTeacherForSubject = (subjectId: string, facultyId: string) => {
+  const handleToggleTeacherForSubject = (subjectId: string, facultyId: string) => {
     setSubmitError(null);
-    setSubjectTeacherMap((prev) => ({
-      ...prev,
-      [subjectId]: facultyId,
-    }));
+    setSubjectTeacherMap((prev) => {
+      const current = prev[subjectId] || [];
+      const exists = current.includes(facultyId);
+      const updated = exists
+        ? current.filter((id) => id !== facultyId)
+        : [...current, facultyId];
+      return {
+        ...prev,
+        [subjectId]: updated,
+      };
+    });
   };
 
   const getValidationIssues = (): string[] => {
@@ -287,16 +312,25 @@ export const NewRequest: React.FC = () => {
       return;
     }
 
-    const subjectAssignments: SubjectTeacherSelection[] = selectedEntries.map((entry) => {
-      const fid = subjectTeacherMap[entry.subject.id];
-      const teacher = entry.teachers.find((t) => t.id === fid);
-      return {
-        subject_id: entry.subject.id,
-        subject_code: entry.subject.code,
-        subject_name: entry.subject.name,
-        faculty_id: fid,
-        faculty_name: teacher?.full_name,
-      };
+    const subjectAssignments: SubjectTeacherSelection[] = [];
+    selectedEntries.forEach((entry) => {
+      const fids = Array.from(
+        new Set(
+          (subjectTeacherMap[entry.subject.id] || []).filter((fid) =>
+            entry.teachers.some((t) => t.id === fid)
+          )
+        )
+      );
+      fids.forEach((fid) => {
+        const teacher = entry.teachers.find((t) => t.id === fid);
+        subjectAssignments.push({
+          subject_id: entry.subject.id,
+          subject_code: entry.subject.code,
+          subject_name: entry.subject.name,
+          faculty_id: fid,
+          faculty_name: teacher?.full_name,
+        });
+      });
     });
 
     const selectedFacultyIds = Array.from(new Set(subjectAssignments.map((s) => s.faculty_id)));
@@ -662,13 +696,19 @@ export const NewRequest: React.FC = () => {
             ) : (
               <div className="space-y-3">
                 {selectedEntries.map((entry) => {
-                  const selectedTeacherId = subjectTeacherMap[entry.subject.id] || '';
-                  const selectedTeacher = entry.teachers.find((t) => t.id === selectedTeacherId);
+                  const selectedIds = Array.from(
+                    new Set(
+                      (subjectTeacherMap[entry.subject.id] || []).filter((tid) =>
+                        entry.teachers.some((t) => t.id === tid)
+                      )
+                    )
+                  );
+                  const selectedTeachers = entry.teachers.filter((t) => selectedIds.includes(t.id));
                   return (
                     <div
                       key={entry.subject.id}
-                      className={`p-4 rounded-xl border transition grid grid-cols-1 md:grid-cols-12 gap-4 items-center ${
-                        selectedTeacher
+                      className={`p-4 rounded-xl border transition grid grid-cols-1 md:grid-cols-12 gap-4 items-start ${
+                        selectedTeachers.length > 0
                           ? 'bg-slate-950/80 border-emerald-500/40'
                           : 'bg-slate-950/80 border-amber-500/40'
                       }`}
@@ -688,45 +728,67 @@ export const NewRequest: React.FC = () => {
                         </p>
                       </div>
 
-                      <div className="md:col-span-7 space-y-1.5">
-                        <label
-                          htmlFor={`teacher-select-${entry.subject.id}`}
-                          className="block text-[10px] font-bold uppercase tracking-wider text-slate-400"
-                        >
-                          Assigned Subject Teacher <span className="text-blue-400">*</span>
-                        </label>
+                      <div className="md:col-span-7 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Assigned Subject Teacher(s) <span className="text-blue-400">*</span>
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {selectedTeachers.length} of {entry.teachers.length} selected
+                          </span>
+                        </div>
                         {entry.teachers.length === 0 ? (
                           <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-500/40 text-xs text-rose-300">
                             No active, Admin-verified teacher available for {entry.subject.name}.
                           </div>
                         ) : (
                           <>
-                            <select
+                            <div
                               id={`teacher-select-${entry.subject.id}`}
-                              value={selectedTeacherId}
-                              onChange={(e) =>
-                                handleAssignTeacherForSubject(entry.subject.id, e.target.value)
-                              }
-                              className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
+                              role="group"
+                              aria-label={`Select teachers for ${entry.subject.name}`}
+                              className="space-y-1.5"
                             >
-                              <option value="">
-                                -- Select Teacher for {entry.subject.name} --
-                              </option>
-                              {entry.teachers.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.designation ? `${t.full_name} (${t.designation})` : t.full_name}
-                                </option>
-                              ))}
-                            </select>
+                              {entry.teachers.map((t) => {
+                                const isChecked = selectedIds.includes(t.id);
+                                return (
+                                  <label
+                                    key={t.id}
+                                    className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border cursor-pointer transition text-xs ${
+                                      isChecked
+                                        ? 'bg-emerald-950/35 border-emerald-500/60 text-slate-100'
+                                        : 'bg-slate-900 border-slate-700/80 text-slate-300 hover:border-slate-500'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      onChange={() =>
+                                        handleToggleTeacherForSubject(entry.subject.id, t.id)
+                                      }
+                                      className="h-4 w-4 rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-blue-500"
+                                    />
+                                    <span className="font-semibold text-slate-100">
+                                      {t.full_name}
+                                    </span>
+                                    {t.designation && (
+                                      <span className="text-[11px] text-slate-400">
+                                        ({t.designation})
+                                      </span>
+                                    )}
+                                  </label>
+                                );
+                              })}
+                            </div>
 
-                            {selectedTeacher ? (
+                            {selectedTeachers.length > 0 ? (
                               <p className="text-[11px] text-emerald-400 flex items-center gap-1">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                Assigned to {selectedTeacher.full_name} (Active &amp; Verified)
+                                <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
+                                Assigned to {selectedTeachers.map((t) => t.full_name).join(', ')} (Active &amp; Verified)
                               </p>
                             ) : (
                               <p className="text-[11px] text-amber-300">
-                                Please select a teacher for {entry.subject.name}.
+                                Please select one or more teachers for {entry.subject.name}.
                               </p>
                             )}
                           </>
@@ -769,9 +831,14 @@ export const NewRequest: React.FC = () => {
               ) : (
                 <div className="space-y-2">
                   {selectedEntries.map((entry) => {
-                    const teacher = entry.teachers.find(
-                      (t) => t.id === subjectTeacherMap[entry.subject.id]
+                    const chosenIds = Array.from(
+                      new Set(
+                        (subjectTeacherMap[entry.subject.id] || []).filter((tid) =>
+                          entry.teachers.some((t) => t.id === tid)
+                        )
+                      )
                     );
+                    const selectedTeachers = entry.teachers.filter((t) => chosenIds.includes(t.id));
                     return (
                       <div
                         key={entry.subject.id}
@@ -785,13 +852,15 @@ export const NewRequest: React.FC = () => {
                         </div>
                         <span
                           className={`text-xs font-semibold ${
-                            teacher ? 'text-emerald-300' : 'text-amber-300'
+                            selectedTeachers.length > 0 ? 'text-emerald-300' : 'text-amber-300'
                           }`}
                         >
-                          {teacher
-                            ? teacher.designation
-                              ? `${teacher.full_name} • ${teacher.designation}`
-                              : teacher.full_name
+                          {selectedTeachers.length > 0
+                            ? selectedTeachers
+                                .map((t) =>
+                                  t.designation ? `${t.full_name} • ${t.designation}` : t.full_name
+                                )
+                                .join(', ')
                             : 'Pending teacher selection'}
                         </span>
                       </div>

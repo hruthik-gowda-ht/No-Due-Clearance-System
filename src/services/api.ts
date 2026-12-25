@@ -14,6 +14,7 @@ import {
   NoDueRequest,
   ClearanceItem,
   StudentAcademicRecord,
+  AttendanceStatusType,
   PaymentQrConfig,
   PaymentSubmission,
   AuditLog,
@@ -113,7 +114,7 @@ export const api = {
     const cleanEmail = (
       params.email?.trim() || `${params.studentId.trim().toLowerCase()}@cauvery.edu.in`
     ).toLowerCase();
-    const cleanAcademicYear = params.academicYear?.trim() || '2026-2027';
+    const cleanAcademicYear = Engine.normalizeAcademicYear(params.academicYear) || '2026-2027';
 
     if (isLiveSupabaseConfigured) {
       const { data: authData, error: authErr } = await supabase.auth.signUp({
@@ -132,6 +133,14 @@ export const api = {
         throw new Error(authErr?.message || 'Failed to create student account.');
       }
 
+      const depts = await this.getDepartments();
+      const matchedDept = depts.find(
+        (d) =>
+          Engine.isDepartmentMatch(d.id, params.departmentId) ||
+          Engine.isDepartmentMatch(d.code, params.departmentId) ||
+          Engine.isDepartmentMatch(d.name, params.departmentId)
+      );
+
       const { data: profile, error: profErr } = await supabase
         .from('profiles')
         .insert({
@@ -140,7 +149,8 @@ export const api = {
           full_name: params.fullName.trim(),
           student_id: params.studentId.trim().toUpperCase(),
           email: cleanEmail,
-          department_id: params.departmentId,
+          department_id: matchedDept?.id || params.departmentId,
+          department: matchedDept?.name || params.departmentId,
           semester: params.semester || 5,
           academic_year: cleanAcademicYear,
           is_active: true,
@@ -456,6 +466,23 @@ export const api = {
     return Engine.toggleTeacherSubjectAssignmentStatus(params);
   },
 
+  async addSelfTeachingSubject(params: {
+    staffId: string;
+    subjectId: string;
+    departmentId: string;
+    semester: number;
+    academicYear: string;
+  }): Promise<StaffSubjectAssignment> {
+    return Engine.addSelfTeachingSubject(params);
+  },
+
+  async removeSelfTeachingSubject(params: {
+    assignmentId: string;
+    staffId: string;
+  }): Promise<{ removed: StaffSubjectAssignment }> {
+    return Engine.removeSelfTeachingSubject(params);
+  },
+
   async cleanupDatabaseDemoData(adminId: string): Promise<{
     purgedAccounts: number;
     genuineProfilesCount: number;
@@ -626,12 +653,71 @@ export const api = {
   async getSubjectsWithEligibleTeachers(
     deptIdOrName: string,
     semester: number,
-    academicYear?: string
+    academicYear?: string,
+    departmentFallbackName?: string
   ): Promise<EligibleSubjectWithTeachers[]> {
+    const normalizedYear = Engine.normalizeAcademicYear(academicYear) || undefined;
+    if (isLiveSupabaseConfigured) {
+      const depts = await this.getDepartments();
+      const matchedDept = depts.find(
+        (d) =>
+          Engine.isDepartmentMatch(d.id, deptIdOrName) ||
+          Engine.isDepartmentMatch(d.name, deptIdOrName) ||
+          Engine.isDepartmentMatch(d.code, deptIdOrName) ||
+          (departmentFallbackName &&
+            (Engine.isDepartmentMatch(d.name, departmentFallbackName) ||
+              Engine.isDepartmentMatch(d.code, departmentFallbackName)))
+      );
+      if (matchedDept?.id) {
+        const { data, error } = await supabase.rpc('get_eligible_subject_teachers_for_student', {
+          p_department_id: matchedDept.id,
+          p_semester: semester,
+          p_academic_year: normalizedYear || null,
+        });
+        if (!error && Array.isArray(data)) {
+          const subjectMap = new Map<string, EligibleSubjectWithTeachers>();
+          data.forEach((row: any) => {
+            const key = String(row.subject_name || '').trim().toLowerCase();
+            if (!key) return;
+            if (!subjectMap.has(key)) {
+              subjectMap.set(key, {
+                subject: {
+                  id: row.subject_id,
+                  code: row.subject_code || `SUB-${semester}`,
+                  name: row.subject_name,
+                  department_id: row.department_id,
+                  department_name: row.department_name,
+                  semester: row.semester,
+                  academic_year: row.academic_year || normalizedYear || '2026-2027',
+                  created_at: new Date().toISOString(),
+                },
+                teachers: [],
+              });
+            }
+            const bucket = subjectMap.get(key)!;
+            if (!bucket.teachers.some((t) => t.id === row.teacher_id)) {
+              bucket.teachers.push({
+                id: row.teacher_id,
+                role: 'faculty',
+                full_name: row.teacher_name,
+                designation: row.teacher_designation || undefined,
+                department: row.department_name,
+                department_id: row.department_id,
+                is_active: true,
+                is_verified: true,
+                verification_status: 'VERIFIED',
+              });
+            }
+          });
+          return Array.from(subjectMap.values());
+        }
+      }
+    }
     return Engine.getSubjectsWithEligibleTeachers({
       departmentIdOrName: deptIdOrName,
+      departmentFallbackName,
       semester,
-      academicYear,
+      academicYear: normalizedYear,
     });
   },
 
@@ -781,7 +867,7 @@ export const api = {
   // ----------------------------------------------------------------------------
   async getFacultyDashboardData(facultyId: string) {
     const faculty = Engine.getProfileById(facultyId);
-    if (!faculty || faculty.role !== 'faculty') {
+    if (!faculty || (faculty.role !== 'faculty' && faculty.role !== 'hod')) {
       return {
         requests: [],
         subjectRequests: [],
@@ -808,11 +894,32 @@ export const api = {
     } = Engine.getIndependentTeacherTasks(facultyId);
 
     const subjectRequestIds = new Set(subjectAttendanceRecords.map((s) => s.request_id));
-    const subjectRequests = Engine.getRequests().filter(
-      (r) =>
-        subjectRequestIds.has(r.id) &&
-        Engine.isFacultyAuthorizedForStudentScope(faculty, r.department, undefined, r)
-    );
+    const sanitizeReqForFaculty = (req: NoDueRequest): NoDueRequest => ({
+      ...req,
+      subject_selections: req.subject_selections
+        ? req.subject_selections.filter((sel) => sel.faculty_id === facultyId)
+        : undefined,
+      faculty_assignments: req.faculty_assignments
+        ? req.faculty_assignments.filter((a) => a.faculty_id === facultyId)
+        : undefined,
+      faculty_review_tasks: req.faculty_review_tasks
+        ? req.faculty_review_tasks.filter((t) => t.faculty_id === facultyId)
+        : undefined,
+      rejections: req.rejections
+        ? req.rejections.filter(
+            (rej) => rej.authority_or_stage !== 'faculty' || rej.rejected_by === facultyId
+          )
+        : undefined,
+    });
+
+    const sanitizedRequests = facultyRequests.map(sanitizeReqForFaculty);
+    const subjectRequests = Engine.getRequests()
+      .filter(
+        (r) =>
+          subjectRequestIds.has(r.id) &&
+          Engine.isFacultyAuthorizedForStudentScope(faculty, r.department, undefined, r)
+      )
+      .map(sanitizeReqForFaculty);
 
     const assignedStudentIds = new Set(facultyRequests.map((r) => r.student_id));
     const subjectStudentIds = new Set(subjectAttendanceRecords.map((s) => s.student_id));
@@ -830,15 +937,75 @@ export const api = {
             (p.assigned_faculty_id === facultyId || assignedStudentIds.has(p.id) || subjectStudentIds.has(p.id))))
     );
     const studentIds = new Set(students.map((s) => s.id));
-    const advisorStudentIds = new Set(
-      students
-        .filter((s) => s.assigned_faculty_id === facultyId || assignedStudentIds.has(s.id))
-        .map((s) => s.id)
-    );
+    const facultyThreshold = Engine.getAttendanceThreshold();
 
-    const academicRecords = Engine.getAcademicRecords().filter(
-      (r) => studentIds.has(r.student_id)
-    );
+    // Scope each student's academic summary strictly to THIS faculty member's assigned subjects
+    // (preserving internal global records on Engine for HOD, Admin, Student, and routing gates)
+    const academicRecords = Engine.getAcademicRecords()
+      .filter((r) => studentIds.has(r.student_id))
+      .map((rec) => {
+        const mySubs = subjectAttendanceRecords.filter(
+          (s) =>
+            s.student_id === rec.student_id &&
+            s.academic_year === rec.academic_year &&
+            s.semester === rec.semester
+        );
+        if (mySubs.length === 0) {
+          return {
+            ...rec,
+            pending_approval_subjects: [],
+            subject_entries: [],
+          };
+        }
+
+        const myEntered = mySubs.filter(
+          (s) => s.status === 'ENTERED' && s.attendance_percentage !== null
+        );
+        const myApproved = mySubs.filter((s) => s.approval_status === 'APPROVED').length;
+        const myPendingSubjects = mySubs
+          .filter((s) => s.approval_status !== 'APPROVED')
+          .map((s) => s.subject_name);
+        const allMyEntered = myEntered.length === mySubs.length;
+        const totalHeld = myEntered.reduce(
+          (acc, s) => acc + (s.classes_held ?? (s as any).classes_conducted ?? 0),
+          0
+        );
+        const totalAttended = myEntered.reduce(
+          (acc, s) => acc + (s.classes_attended ?? 0),
+          0
+        );
+        const myPct = allMyEntered
+          ? totalHeld > 0
+            ? Math.round((totalAttended / totalHeld) * 10000) / 100
+            : Math.round(
+                (myEntered.reduce((acc, s) => acc + (s.attendance_percentage || 0), 0) /
+                  myEntered.length) *
+                  100
+              ) / 100
+          : null;
+        const myIsEligible = myPct !== null ? myPct >= facultyThreshold : null;
+
+        return {
+          ...rec,
+          attendance_percentage: myPct,
+          is_eligible: myIsEligible,
+          attendance_status: (allMyEntered ? 'ENTERED' : 'AWAITING_FACULTY_ENTRY') as AttendanceStatusType,
+          calculation_method: (totalHeld > 0 ? 'WEIGHTED_CLASS_COUNT' : 'AVERAGE_PERCENTAGE') as
+            | 'WEIGHTED_CLASS_COUNT'
+            | 'AVERAGE_PERCENTAGE',
+          calculation_details: allMyEntered
+            ? `My Subjects (${myApproved}/${mySubs.length} Approved): ${totalAttended} / ${totalHeld} classes across ${mySubs.length} assigned subject(s).`
+            : `My Subjects: ${myEntered.length} of ${mySubs.length} assigned subject(s) entered.`,
+          total_classes_held: totalHeld,
+          total_classes_attended: totalAttended,
+          subject_approvals_total: mySubs.length,
+          subject_approvals_count: myApproved,
+          all_subject_approvals_completed: mySubs.length > 0 && myApproved === mySubs.length,
+          pending_approval_subjects: myPendingSubjects,
+          subject_entries: mySubs,
+        };
+      });
+
     const facultyPayQueue = Engine.getDepartmentPaymentQueue(facultyId);
     const pendingPayments = facultyPayQueue.pendingPayments;
 
@@ -847,7 +1014,7 @@ export const api = {
     const assignedSubjects = Engine.getTeacherAssignedSubjects(facultyId);
 
     const independentRequestStatuses: Record<string, IndependentTeacherRequestSummary> = {};
-    [...facultyRequests, ...subjectRequests].forEach((r) => {
+    [...sanitizedRequests, ...subjectRequests].forEach((r) => {
       if (!independentRequestStatuses[r.id]) {
         const summary = Engine.getTeacherRequestStatus(r.id, facultyId);
         if (summary) independentRequestStatuses[r.id] = summary;
@@ -855,7 +1022,7 @@ export const api = {
     });
 
     return {
-      requests: facultyRequests,
+      requests: sanitizedRequests,
       subjectRequests,
       academicRecords,
       pendingPayments,

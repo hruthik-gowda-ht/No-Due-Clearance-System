@@ -24,6 +24,7 @@ import {
 import { StatusBadge } from '../components/StatusBadge';
 import { RejectionModal } from '../components/RejectionModal';
 import { PaymentEvidenceModal } from '../components/PaymentEvidenceModal';
+import { MyTeachingSubjectsPanel } from '../components/MyTeachingSubjectsPanel';
 import {
   GraduationCap,
   Users,
@@ -47,7 +48,15 @@ import {
   Building2,
 } from 'lucide-react';
 
-export const FacultyDashboard: React.FC = () => {
+interface FacultyDashboardProps {
+  embeddedTeachingMode?: boolean;
+  onTeachingDataChanged?: () => void;
+}
+
+export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
+  embeddedTeachingMode = false,
+  onTeachingDataChanged,
+}) => {
   const { user } = useAuth();
 
   const [requests, setRequests] = useState<NoDueRequest[]>([]);
@@ -67,7 +76,7 @@ export const FacultyDashboard: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
 
   // Tab & Filter states
-  const [activeTab, setActiveTab] = useState<'academic' | 'payments' | 'attendance'>('academic');
+  const [activeTab, setActiveTab] = useState<'academic' | 'payments' | 'attendance' | 'teaching_subjects'>('academic');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -120,6 +129,7 @@ export const FacultyDashboard: React.FC = () => {
       setAssignedSubjects((data as any).assignedSubjects || []);
       setIndependentStatuses((data as any).independentRequestStatuses || {});
       setThreshold(thresh);
+      onTeachingDataChanged?.();
     } catch (err) {
       console.error('Failed to load faculty dashboard:', err);
     } finally {
@@ -344,10 +354,10 @@ export const FacultyDashboard: React.FC = () => {
     }
   };
 
-  if (!user || (user.role !== 'faculty' && user.role !== 'admin')) {
+  if (!user || (user.role !== 'faculty' && user.role !== 'hod' && user.role !== 'admin')) {
     return (
       <div className="max-w-4xl mx-auto py-12 px-4 text-center">
-        <p className="text-slate-400">Please sign in as a Faculty Advisor to view this dashboard.</p>
+        <p className="text-slate-400">Please sign in as a Faculty Advisor or Teaching HOD to view this dashboard.</p>
       </div>
     );
   }
@@ -378,7 +388,7 @@ export const FacultyDashboard: React.FC = () => {
 
   // Independent teacher task partitions (Pending vs Completed) & Subject-Grouped Helpers
   const mySubjectRecords = subjectAttendanceRecords.filter(
-    (s) => s.faculty_id === user.id || user.role === 'admin'
+    (s) => s.faculty_id === user.id || (!embeddedTeachingMode && user.role === 'admin')
   );
   const matchesSubjectSearch = (s: SubjectAttendanceRecord) => {
     if (subjectFilter !== 'ALL' && s.subject_name.toLowerCase() !== subjectFilter.toLowerCase()) {
@@ -818,51 +828,80 @@ export const FacultyDashboard: React.FC = () => {
   };
 
   return (
-    <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 animate-in fade-in">
-      {/* Faculty Advisor Header */}
-      <div className="glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/70 shadow-2xl relative overflow-hidden">
+    <div className={embeddedTeachingMode ? 'space-y-6 animate-in fade-in' : 'max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 animate-in fade-in'}>
+      {/* Teaching Header & Navigation Tabs */}
+      <div className={embeddedTeachingMode ? 'glass-panel rounded-3xl p-5 sm:p-6 border border-indigo-500/30 shadow-2xl relative overflow-hidden' : 'glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/70 shadow-2xl relative overflow-hidden'}>
         <div className="absolute top-0 left-8 right-8 h-px bg-gradient-to-r from-transparent via-indigo-400/50 to-transparent pointer-events-none" />
         <div className="absolute -top-16 right-0 w-96 h-96 bg-indigo-600/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-600 via-blue-600 to-purple-600 flex items-center justify-center text-white text-2xl font-black shadow-xl shadow-indigo-500/25 border border-white/20 flex-shrink-0">
-              <GraduationCap className="w-8 h-8" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-black text-white tracking-tight">{user.full_name}</h1>
-                <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-xs font-bold">
-                  Faculty Advisor
-                </span>
+        {!embeddedTeachingMode ? (
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
+            <div className="flex items-center gap-4">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-600 via-blue-600 to-purple-600 flex items-center justify-center text-white text-2xl font-black shadow-xl shadow-indigo-500/25 border border-white/20 flex-shrink-0">
+                <GraduationCap className="w-8 h-8" />
               </div>
-              <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                Department of {user.department} • Academic &amp; Payment Verification Authority
-              </p>
-              {assignedSubjects.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
-                    Assigned Subjects:
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-2xl font-black text-white tracking-tight">{user.full_name}</h1>
+                  <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-xs font-bold">
+                    Faculty Advisor
                   </span>
-                  {assignedSubjects.map((sa) => (
-                    <span
-                      key={sa.id}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-[11px] font-medium"
-                    >
-                      <BookOpen className="w-3 h-3 text-indigo-400" />
-                      {sa.subject_name}
-                      <span className="text-[10px] font-mono text-blue-300">
-                        ({sa.department_name ? `${sa.department_name} • ` : ''}Sem {sa.semester})
-                      </span>
-                    </span>
-                  ))}
                 </div>
-              )}
+                <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                  Department of {user.department} • Academic &amp; Payment Verification Authority
+                </p>
+                {assignedSubjects.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                      Assigned Subjects:
+                    </span>
+                    {assignedSubjects.map((sa) => (
+                      <span
+                        key={sa.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-[11px] font-medium"
+                      >
+                        <BookOpen className="w-3 h-3 text-indigo-400" />
+                        {sa.subject_name}
+                        <span className="text-[10px] font-mono text-blue-300">
+                          ({sa.department_name ? `${sa.department_name} • ` : ''}Sem {sa.semester})
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 block">
+                Dashboard A — Independent Teaching Workspace
+              </span>
+              <h2 className="text-lg font-black text-white mt-0.5">
+                Teaching / Subject Approval ({user.full_name})
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Manage only your own teaching subjects, attendance entries, and subject-wise student approvals independently from HOD Final Clearance.
+              </p>
+            </div>
+            {assignedSubjects.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {assignedSubjects.map((sa) => (
+                  <span
+                    key={sa.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-[11px] font-medium"
+                  >
+                    <BookOpen className="w-3 h-3 text-indigo-400" />
+                    {sa.subject_name} (Sem {sa.semester})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 mt-8 pt-6 border-t border-slate-800">
+        <div className={`flex flex-wrap items-center gap-2 ${embeddedTeachingMode ? 'mt-5 pt-4' : 'mt-8 pt-6'} border-t border-slate-800 relative z-10`}>
           <button
             type="button"
             onClick={() => setActiveTab('academic')}
@@ -876,23 +915,25 @@ export const FacultyDashboard: React.FC = () => {
             Academic Verification Queue ({requests.length})
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('payments')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 relative ${
-              activeTab === 'payments'
-                ? 'bg-purple-600 text-white shadow-md'
-                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
-            }`}
-          >
-            <CreditCard className="w-4 h-4" />
-            Payment Evidence Queue
-            {pendingPayments.length > 0 && (
-              <span className="ml-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold animate-pulse">
-                {pendingPayments.length}
-              </span>
-            )}
-          </button>
+          {!embeddedTeachingMode && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('payments')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 relative ${
+                activeTab === 'payments'
+                  ? 'bg-purple-600 text-white shadow-md'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+              }`}
+            >
+              <CreditCard className="w-4 h-4" />
+              Payment Evidence Queue
+              {pendingPayments.length > 0 && (
+                <span className="ml-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold animate-pulse">
+                  {pendingPayments.length}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -904,12 +945,25 @@ export const FacultyDashboard: React.FC = () => {
             }`}
           >
             <Users className="w-4 h-4" />
-            Assigned Students & Attendance Records ({academicRecords.length})
+            Assigned Students &amp; Attendance Records ({academicRecords.length})
             {allPendingSubjectTasks.length > 0 && (
               <span className="ml-1 px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
                 {allPendingSubjectTasks.length} pending
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('teaching_subjects')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+              activeTab === 'teaching_subjects'
+                ? 'bg-emerald-600 text-white shadow-md'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" />
+            My Teaching Subjects ({assignedSubjects.length})
           </button>
         </div>
       </div>
@@ -1009,8 +1063,8 @@ export const FacultyDashboard: React.FC = () => {
                   <tr>
                     <th className="p-4">Student</th>
                     <th className="p-4">Period</th>
-                    <th className="p-4">Attendance</th>
-                    <th className="p-4">Subject Approvals</th>
+                    <th className="p-4">My Subject Attendance</th>
+                    <th className="p-4">My Subjects</th>
                     <th className="p-4">Eligibility</th>
                     <th className="p-4">My Approval Status</th>
                     <th className="p-4 text-right">Actions</th>
@@ -1032,27 +1086,67 @@ export const FacultyDashboard: React.FC = () => {
                           a.academic_year === req.academic_year &&
                           a.semester === req.semester
                       );
-                      const hasAttendanceEntered =
+                      const mySummary = independentStatuses[req.id];
+                      const myReqSubjects = mySubjectRecords.filter((s) => s.request_id === req.id);
+                      const myTotal = myReqSubjects.length > 0 ? myReqSubjects.length : (mySummary?.my_subjects_total || 0);
+                      const myApprovedCount =
+                        myReqSubjects.length > 0
+                          ? myReqSubjects.filter((s) => s.approval_status === 'APPROVED').length
+                          : (mySummary?.my_subjects_approved || 0);
+                      const myRejectedCount = myReqSubjects.filter((s) => s.approval_status === 'REJECTED').length;
+                      const myPendingSubjectNames = myReqSubjects
+                        .filter((s) => s.approval_status !== 'APPROVED')
+                        .map((s) => s.subject_name);
+                      const myEnteredSubjects = myReqSubjects.filter(
+                        (s) => s.status === 'ENTERED' && s.attendance_percentage !== null
+                      );
+
+                      let displayAttendancePct: number | null | undefined = acad?.attendance_percentage;
+                      let hasAttendanceEntered =
                         acad?.attendance_percentage !== null &&
                         acad?.attendance_percentage !== undefined &&
                         acad?.attendance_status === 'ENTERED';
 
-                      const isAttendanceIncomplete =
-                        acad?.attendance_status === 'ATTENDANCE_INCOMPLETE';
+                      if (myReqSubjects.length > 0) {
+                        hasAttendanceEntered = myEnteredSubjects.length === myReqSubjects.length;
+                        if (hasAttendanceEntered) {
+                          const myHeld = myEnteredSubjects.reduce(
+                            (acc, s) => acc + (s.classes_held ?? (s as any).classes_conducted ?? 0),
+                            0
+                          );
+                          const myAttended = myEnteredSubjects.reduce(
+                            (acc, s) => acc + (s.classes_attended ?? 0),
+                            0
+                          );
+                          displayAttendancePct =
+                            myHeld > 0
+                              ? Math.round((myAttended / myHeld) * 10000) / 100
+                              : Math.round(
+                                  (myEnteredSubjects.reduce((acc, s) => acc + (s.attendance_percentage || 0), 0) /
+                                    myEnteredSubjects.length) *
+                                    100
+                                ) / 100;
+                        } else {
+                          displayAttendancePct = null;
+                        }
+                      }
 
-                      const isEligible = hasAttendanceEntered && acad!.attendance_percentage! >= threshold;
-                      const isAllSubjectApproved = acad?.all_subject_approvals_completed !== false;
-                      const canApproveAcademic = hasAttendanceEntered && isEligible && isAllSubjectApproved;
-                      const mySummary = independentStatuses[req.id];
+                      const isEligible =
+                        hasAttendanceEntered &&
+                        displayAttendancePct !== null &&
+                        displayAttendancePct !== undefined &&
+                        displayAttendancePct >= threshold;
+                      const isMySubjectsAllApproved = myTotal === 0 || myApprovedCount === myTotal;
+                      const canApproveAcademic = hasAttendanceEntered && isEligible && isMySubjectsAllApproved;
                       const myStatus = getMyStatusForRequest(req);
 
                       let approveTitle = 'Approve Academic Verification';
                       if (!hasAttendanceEntered) {
-                        approveTitle = 'Academic approval blocked: Attendance awaiting subject faculty entry.';
+                        approveTitle = 'Approval blocked: Enter valid attendance for your assigned subjects first.';
                       } else if (!isEligible) {
-                        approveTitle = `Blocked: Attendance ${acad?.attendance_percentage}% is below ${threshold}% threshold`;
-                      } else if (!isAllSubjectApproved) {
-                        approveTitle = `Academic verification blocked: Waiting for all subject teachers to approve (${acad?.subject_approvals_count || 0}/${acad?.subject_approvals_total || 0} approved). Waiting on: ${acad?.pending_approval_subjects?.join(', ')}`;
+                        approveTitle = `Blocked: Attendance ${displayAttendancePct}% is below ${threshold}% threshold`;
+                      } else if (!isMySubjectsAllApproved) {
+                        approveTitle = `Approval blocked: Complete attendance approval for all ${myTotal} assigned subjects (${myApprovedCount}/${myTotal} approved).`;
                       }
 
                       return (
@@ -1069,13 +1163,13 @@ export const FacultyDashboard: React.FC = () => {
                             {hasAttendanceEntered ? (
                               <>
                                 <span className={isEligible ? 'text-emerald-400' : 'text-rose-400'}>
-                                  {acad!.attendance_percentage}%
+                                  {displayAttendancePct}%
                                 </span>
                                 <span className="text-[10px] text-slate-500 block">min {threshold}%</span>
                               </>
-                            ) : isAttendanceIncomplete ? (
+                            ) : myReqSubjects.length > 0 && myEnteredSubjects.length > 0 ? (
                               <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
-                                Incomplete
+                                {myEnteredSubjects.length}/{myReqSubjects.length} Entered
                               </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold">
@@ -1084,25 +1178,32 @@ export const FacultyDashboard: React.FC = () => {
                             )}
                           </td>
                           <td className="p-4">
-                            {acad?.subject_approvals_total ? (
-                              <div>
+                            {myTotal > 0 ? (
+                              <div className="space-y-1">
+                                <p className="text-[11px] font-semibold text-slate-200">
+                                  My Subjects: {myTotal}
+                                </p>
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold border inline-flex items-center gap-1 ${
-                                    acad.all_subject_approvals_completed
+                                    isMySubjectsAllApproved
                                       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                      : myRejectedCount > 0
+                                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                                       : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                                   }`}
                                 >
-                                  {acad.all_subject_approvals_completed ? (
+                                  {isMySubjectsAllApproved ? (
                                     <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                                  ) : myRejectedCount > 0 ? (
+                                    <XCircle className="w-3 h-3 text-rose-400" />
                                   ) : (
                                     <Clock className="w-3 h-3 text-amber-400" />
                                   )}
-                                  {acad.subject_approvals_count} / {acad.subject_approvals_total} Approved
+                                  Approved: {myApprovedCount}/{myTotal}
                                 </span>
-                                {acad.pending_approval_subjects && acad.pending_approval_subjects.length > 0 && (
-                                  <p className="text-[10px] text-slate-400 italic mt-0.5 line-clamp-1">
-                                    Waiting: {acad.pending_approval_subjects.join(', ')}
+                                {myPendingSubjectNames.length > 0 && (
+                                  <p className="text-[10px] text-slate-400 italic line-clamp-1">
+                                    Pending: {myPendingSubjectNames.join(', ')}
                                   </p>
                                 )}
                               </div>
@@ -1121,10 +1222,6 @@ export const FacultyDashboard: React.FC = () => {
                                   NOT ELIGIBLE
                                 </span>
                               )
-                            ) : isAttendanceIncomplete ? (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
-                                PARTIAL
-                              </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold">
                                 PENDING ENTRY
@@ -1135,27 +1232,27 @@ export const FacultyDashboard: React.FC = () => {
                             {myStatus === 'APPROVED' ? (
                               <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold inline-flex items-center gap-1">
                                 <Check className="w-3 h-3 text-emerald-400" />
-                                Approved
+                                APPROVED / COMPLETED
                               </span>
                             ) : myStatus === 'REJECTED' ? (
                               <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold inline-flex items-center gap-1">
                                 <X className="w-3 h-3 text-rose-400" />
-                                Rejected
+                                REJECTED
                               </span>
                             ) : myStatus === 'CORRECTION_REQUIRED' ? (
                               <span className="px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[10px] font-bold inline-flex items-center gap-1">
                                 <RotateCcw className="w-3 h-3 text-purple-400" />
-                                Correction Needed
+                                CORRECTION REQUIRED
                               </span>
                             ) : (
                               <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold inline-flex items-center gap-1">
                                 <Clock className="w-3 h-3 text-amber-400" />
-                                Pending
+                                {myTotal > 0 ? `PENDING (${myApprovedCount}/${myTotal})` : 'PENDING'}
                               </span>
                             )}
-                            {mySummary && mySummary.my_subjects_total > 0 && (
+                            {myTotal > 0 && (
                               <p className="text-[10px] text-slate-400 mt-1">
-                                My Subjects: {mySummary.my_subjects_approved}/{mySummary.my_subjects_total} Approved
+                                Approved: {myApprovedCount}/{myTotal}
                               </p>
                             )}
                           </td>
@@ -1174,20 +1271,37 @@ export const FacultyDashboard: React.FC = () => {
                                 Attendance
                               </button>
 
-                              {req.faculty_status?.toUpperCase() === 'APPROVED' ? (
+                              {myStatus === 'APPROVED' ? (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
                                   <Lock className="w-3 h-3" />
-                                  Approved / Completed
+                                  APPROVED / COMPLETED
+                                </span>
+                              ) : myStatus === 'REJECTED' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[11px] font-bold">
+                                  <XCircle className="w-3 h-3" />
+                                  Rejected (Awaiting Resubmission)
+                                </span>
+                              ) : myTotal > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveTab('attendance');
+                                    setSearchQuery(student?.student_id || student?.full_name || '');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition flex items-center gap-1"
+                                >
+                                  <Clock className="w-3.5 h-3.5" />
+                                  Review My Subjects ({myTotal - myApprovedCount} Pending)
+                                </button>
+                              ) : req.faculty_status?.toUpperCase() === 'APPROVED' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                                  <Lock className="w-3 h-3" />
+                                  APPROVED / COMPLETED
                                 </span>
                               ) : req.faculty_status?.toUpperCase() === 'REJECTED' || myStatus === 'REJECTED' ? (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[11px] font-bold">
                                   <XCircle className="w-3 h-3" />
                                   Rejected (Awaiting Resubmission)
-                                </span>
-                              ) : myStatus === 'APPROVED' && mySummary && mySummary.my_subjects_total > 0 && !mySummary.all_teachers_approved ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
-                                  <Lock className="w-3 h-3" />
-                                  Completed ({mySummary.my_subjects_approved}/{mySummary.my_subjects_total} Approved)
                                 </span>
                               ) : (
                                 <>
@@ -1203,10 +1317,10 @@ export const FacultyDashboard: React.FC = () => {
                                     }`}
                                   >
                                     <Check className="w-3.5 h-3.5" />
-                                    {myStatus === 'APPROVED' && mySummary?.my_subjects_total ? 'Finalize Academic Stage' : 'Approve'}
+                                    Approve
                                   </button>
 
-                                  {myStatus !== 'APPROVED' && req.faculty_status?.toUpperCase() !== 'REJECTED' && (
+                                  {myStatus !== 'APPROVED' && (
                                     <button
                                       type="button"
                                       onClick={() => handleStartReject(req)}
@@ -1567,12 +1681,12 @@ export const FacultyDashboard: React.FC = () => {
             )}
           </div>
 
-          {/* Section 2: Calculated Student Overall Standing */}
+          {/* Section 2: Teacher-Scoped Student Attendance Standings */}
           <div className="glass-panel rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden mt-8">
             <div className="p-4 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <GraduationCap className="w-4 h-4 text-emerald-400" />
-                <h3 className="text-sm font-bold text-slate-100">Overall Calculated Student Standings</h3>
+                <h3 className="text-sm font-bold text-slate-100">My Subject Attendance Standings</h3>
               </div>
               <span className="text-[11px] text-slate-400 font-mono">
                 Mandatory Threshold: min {threshold}%
@@ -1585,16 +1699,55 @@ export const FacultyDashboard: React.FC = () => {
                   <tr>
                     <th className="p-4">Student</th>
                     <th className="p-4">Academic Period</th>
-                    <th className="p-4">Overall Attendance %</th>
-                    <th className="p-4">Calculation Method</th>
+                    <th className="p-4">My Subject Attendance %</th>
+                    <th className="p-4">My Assigned Subjects Summary</th>
                     <th className="p-4">Eligibility Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
                   {academicRecords.map((rec) => {
-                    const hasEntered = rec.attendance_percentage !== null && rec.attendance_status === 'ENTERED';
-                    const isIncomplete = rec.attendance_status === 'ATTENDANCE_INCOMPLETE';
-                    const isEligible = hasEntered && rec.attendance_percentage! >= threshold;
+                    const mySubsForRec = mySubjectRecords.filter(
+                      (s) =>
+                        s.student_id === rec.student_id &&
+                        s.academic_year === rec.academic_year &&
+                        s.semester === rec.semester
+                    );
+                    const myEnteredForRec = mySubsForRec.filter(
+                      (s) => s.status === 'ENTERED' && s.attendance_percentage !== null
+                    );
+                    const myApprovedForRec = mySubsForRec.filter(
+                      (s) => s.approval_status === 'APPROVED'
+                    ).length;
+
+                    let displayPct: number | null = rec.attendance_percentage;
+                    let hasEntered = rec.attendance_percentage !== null && rec.attendance_status === 'ENTERED';
+                    let summaryDetails = rec.calculation_details || 'Awaiting attendance entry for your assigned subjects.';
+
+                    if (mySubsForRec.length > 0) {
+                      hasEntered = myEnteredForRec.length === mySubsForRec.length;
+                      const myHeld = myEnteredForRec.reduce(
+                        (acc, s) => acc + (s.classes_held ?? (s as any).classes_conducted ?? 0),
+                        0
+                      );
+                      const myAttended = myEnteredForRec.reduce(
+                        (acc, s) => acc + (s.classes_attended ?? 0),
+                        0
+                      );
+                      displayPct = hasEntered
+                        ? myHeld > 0
+                          ? Math.round((myAttended / myHeld) * 10000) / 100
+                          : Math.round(
+                              (myEnteredForRec.reduce((acc, s) => acc + (s.attendance_percentage || 0), 0) /
+                                myEnteredForRec.length) *
+                                100
+                            ) / 100
+                        : null;
+                      summaryDetails = hasEntered
+                        ? `My Subjects: ${myApprovedForRec}/${mySubsForRec.length} Approved (${myAttended} / ${myHeld} classes across ${mySubsForRec.length} assigned subject(s)).`
+                        : `My Subjects: ${myEnteredForRec.length} of ${mySubsForRec.length} entered (${myApprovedForRec}/${mySubsForRec.length} approved).`;
+                    }
+
+                    const isEligible = hasEntered && displayPct !== null && displayPct >= threshold;
 
                     return (
                       <tr key={rec.id} className="hover:bg-slate-800/30 transition">
@@ -1608,11 +1761,7 @@ export const FacultyDashboard: React.FC = () => {
                         <td className="p-4 font-mono font-bold">
                           {hasEntered ? (
                             <span className={isEligible ? 'text-emerald-400 text-sm' : 'text-rose-400 text-sm'}>
-                              {rec.attendance_percentage}%
-                            </span>
-                          ) : isIncomplete ? (
-                            <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
-                              Incomplete
+                              {displayPct}%
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold">
@@ -1621,7 +1770,7 @@ export const FacultyDashboard: React.FC = () => {
                           )}
                         </td>
                         <td className="p-4 text-slate-400">
-                          {rec.calculation_details || 'Awaiting entry of all required subjects.'}
+                          {summaryDetails}
                         </td>
                         <td className="p-4">
                           {hasEntered ? (
@@ -1634,13 +1783,9 @@ export const FacultyDashboard: React.FC = () => {
                                 SHORTAGE (&lt;{threshold}%)
                               </span>
                             )
-                          ) : isIncomplete ? (
-                            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
-                              PARTIAL ENTRY
-                            </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold">
-                              AWAITING ENTRY
+                              PENDING ENTRY
                             </span>
                           )}
                         </td>
@@ -1652,6 +1797,16 @@ export const FacultyDashboard: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Tab 4: My Teaching Subjects (Catalog Self-Assignment) */}
+      {activeTab === 'teaching_subjects' && (
+        <MyTeachingSubjectsPanel
+          user={user}
+          assignedSubjects={assignedSubjects}
+          onAssignmentsChanged={loadData}
+          onNotify={setNotificationMsg}
+        />
       )}
 
       {/* Rejection Modal for Academic Verification */}

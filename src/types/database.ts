@@ -379,6 +379,7 @@ export interface StaffSubjectAssignment {
   id: string;
   faculty_id: string;
   faculty_name: string;
+  staff_role?: UserRole;
   subject_id: string;
   subject_code: string;
   subject_name: string;
@@ -388,6 +389,9 @@ export interface StaffSubjectAssignment {
   academic_year: string;
   is_active?: boolean;
   assigned_by?: string;
+  assigned_by_name?: string;
+  assigned_by_role?: 'admin' | 'faculty' | 'hod' | string;
+  assignment_source?: 'admin' | 'faculty_self' | 'hod_self' | 'profile_sync';
   created_at: string;
   updated_at?: string;
 }
@@ -402,7 +406,7 @@ export interface SubjectTeacherSelection {
 
 export interface StudentTeacherOption {
   id: string;
-  role: 'faculty';
+  role: 'faculty' | 'hod';
   full_name: string;
   designation?: string;
   department: string;
@@ -833,7 +837,7 @@ export function getAuditActivityCategory(action?: string): AuditCategoryType {
     return 'account_status';
   }
   if (act.includes('PASSWORD')) return 'password_reset';
-  if (act.includes('SUBJECT_ASSIGNMENT') || act.includes('ASSIGN_TEACHER_SUBJECT') || act.includes('STAFF_RESPONSIBILITIES')) {
+  if (act.includes('SUBJECT_ASSIGNMENT') || act.includes('ASSIGN_TEACHER_SUBJECT') || act.includes('STAFF_RESPONSIBILITIES') || act.includes('TEACHING_SUBJECT')) {
     return 'subject_assignment';
   }
   if (act.includes('REASSIGN')) return 'teacher_reassignment';
@@ -877,7 +881,9 @@ export function formatAuditActionLabel(action?: string): string {
     ADMIN_PASSWORD_CHANGED: 'Admin Password Changed',
     USER_PASSWORD_CHANGED: 'User Password Changed',
     ADMIN_RESET_USER_PASSWORD: 'Admin Password Reset',
-    ASSIGN_TEACHER_SUBJECT: 'Teacher Subject Assigned',
+    ASSIGN_TEACHER_SUBJECT: 'Teacher Subject Assigned (Admin)',
+    ADD_SELF_TEACHING_SUBJECT: 'Teaching Subject Self-Added',
+    REMOVE_SELF_TEACHING_SUBJECT: 'Self-Added Teaching Subject Removed',
     REMOVE_TEACHER_SUBJECT_ASSIGNMENT: 'Teacher Subject Assignment Removed',
     STAFF_RESPONSIBILITIES_UPDATED: 'Staff Responsibilities / Subjects Updated',
     SUBMIT_CLEARANCE_REQUEST: 'Clearance Request Created',

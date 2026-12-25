@@ -73,7 +73,7 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
       profiles
         .filter(
           (p) =>
-            p.role === 'faculty' &&
+            (p.role === 'faculty' || p.role === 'hod') &&
             p.is_active === true &&
             p.is_verified !== false &&
             p.verification_status === 'VERIFIED'
@@ -462,10 +462,10 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
                 required
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
               >
-                <option value="">-- Select Verified Faculty --</option>
+                <option value="">-- Select Verified Teaching Staff --</option>
                 {verifiedTeachers.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.full_name} ({t.department} • {t.staff_id || t.email})
+                    {t.full_name} {t.role === 'hod' ? '[HOD] ' : ''}({t.department} • {t.staff_id || t.email})
                   </option>
                 ))}
               </select>
@@ -636,14 +636,45 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
                 />
               </div>
-              <div className="sm:col-span-3">
+              <div className="sm:col-span-3 flex gap-2">
                 <button
                   type="button"
                   onClick={handleAddCustomSubject}
-                  className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-bold transition flex items-center justify-center gap-1.5"
+                  className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-bold transition flex items-center justify-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add to Batch
+                </button>
+                <button
+                  type="button"
+                  title="Register subject directly into institutional Subject Catalog for this Branch, Year & Semester"
+                  onClick={async () => {
+                    const clean = customSubjectName.split(',')[0]?.trim();
+                    if (!clean || !selectedDeptId || !selectedBranchObj) {
+                      onNotify({ type: 'error', text: 'Enter a subject name and select branch/year/semester to add to the catalog.' });
+                      return;
+                    }
+                    try {
+                      const code = customSubjectCode.trim() || `${selectedBranchObj.code}${semester}0${catalogSubjects.length + 1}`;
+                      await api.createSubject({
+                        code,
+                        name: clean,
+                        departmentId: selectedBranchObj.id,
+                        departmentName: selectedBranchObj.name,
+                        semester,
+                        academicYear,
+                      });
+                      setCustomSubjectName('');
+                      setCustomSubjectCode('');
+                      await loadAssignmentsData();
+                      onNotify({ type: 'success', text: `Subject "${clean}" (${code}) added to Subject Catalog for ${selectedBranchObj.code} Sem ${semester}.` });
+                    } catch (err: any) {
+                      onNotify({ type: 'error', text: err.message || 'Failed to add subject to catalog.' });
+                    }
+                  }}
+                  className="py-2 px-2.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/70 border border-emerald-700/60 text-emerald-300 text-[11px] font-bold transition flex items-center justify-center gap-1 flex-shrink-0"
+                >
+                  Catalog+
                 </button>
               </div>
             </div>
@@ -816,6 +847,7 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
                 <th className="py-3 px-4">Subject</th>
                 <th className="py-3 px-4">Branch</th>
                 <th className="py-3 px-4">Year &amp; Sem</th>
+                <th className="py-3 px-4">Assigned By</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -823,13 +855,13 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
             <tbody className="divide-y divide-slate-800/80 text-xs">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-400">
+                  <td colSpan={7} className="py-8 text-center text-slate-400">
                     Loading teacher assignments...
                   </td>
                 </tr>
               ) : filteredAssignments.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-500">
+                  <td colSpan={7} className="py-10 text-center text-slate-500">
                     No teacher subject assignments match your current filter.
                   </td>
                 </tr>
@@ -837,6 +869,11 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
                 filteredAssignments.map((a) => {
                   const teacher = profiles.find((p) => p.id === a.faculty_id);
                   const isActive = a.is_active !== false;
+                  const isSelfAdded =
+                    a.assignment_source === 'faculty_self' ||
+                    a.assignment_source === 'hod_self' ||
+                    (a.assigned_by && a.assigned_by === a.faculty_id);
+                  const isHodStaff = teacher?.role === 'hod' || a.staff_role === 'hod';
                   const crossBranch =
                     teacher &&
                     teacher.department_id &&
@@ -845,7 +882,14 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
                   return (
                     <tr key={a.id} className="hover:bg-slate-900/50 transition">
                       <td className="py-3 px-4">
-                        <p className="font-bold text-slate-100">{a.faculty_name}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-bold text-slate-100">{a.faculty_name}</p>
+                          {isHodStaff && (
+                            <span className="px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[10px] font-bold">
+                              HOD
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-slate-400">
                           {teacher?.email || 'No email'} {teacher?.staff_id ? `• ${teacher.staff_id}` : ''}
                         </p>
@@ -870,6 +914,17 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
                       </td>
                       <td className="py-3 px-4 text-slate-300 font-mono">
                         {a.academic_year} • Sem {a.semester}
+                      </td>
+                      <td className="py-3 px-4">
+                        {isSelfAdded ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px] font-bold">
+                            Self-Added ({isHodStaff ? 'HOD' : 'Faculty'})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-bold">
+                            Admin{a.assigned_by_name ? ` (${a.assigned_by_name})` : ''}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <span

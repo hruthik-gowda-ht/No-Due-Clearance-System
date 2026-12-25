@@ -11,6 +11,7 @@ import { NoDueRequest, PaymentQrConfig, PaymentSubmission, RejectionCategoryType
 import { StatusBadge } from '../components/StatusBadge';
 import { RejectionModal } from '../components/RejectionModal';
 import { PaymentEvidenceModal } from '../components/PaymentEvidenceModal';
+import { FacultyDashboard } from './FacultyDashboard';
 import confetti from 'canvas-confetti';
 import {
   Building2,
@@ -50,6 +51,9 @@ export const HodDashboard: React.FC = () => {
   const [commonQrActive, setCommonQrActive] = useState(true);
   const [isSavingCommonQr, setIsSavingCommonQr] = useState(false);
 
+  const [workspaceMode, setWorkspaceMode] = useState<'hod_final' | 'teaching'>('hod_final');
+  const [teachingPendingCount, setTeachingPendingCount] = useState<number>(0);
+  const [teachingSubjectCount, setTeachingSubjectCount] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<'clearances' | 'payments' | 'common_qr'>('clearances');
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'hod_review' | 'cleared' | 'in_review'>('all');
@@ -68,17 +72,20 @@ export const HodDashboard: React.FC = () => {
   const loadData = async () => {
     try {
       setIsLoading(true);
-      const [data, payQueue, deptQr, instCommonQr] = await Promise.all([
+      const [data, payQueue, deptQr, instCommonQr, teachingData] = await Promise.all([
         api.getHodDashboardData(user?.id),
         user?.id ? api.getDepartmentPaymentQueue(user.id) : Promise.resolve({ pendingPayments: [], reviewedPayments: [], allPayments: [] }),
         api.getActiveQrForDepartment(user?.department_id || user?.department),
         api.getCommonPaymentQr(),
+        user?.id ? api.getFacultyDashboardData(user.id) : Promise.resolve({ pendingSubjectTasks: [], assignedSubjects: [] }),
       ]);
       setRequests(data);
       setPendingPayments(payQueue.pendingPayments);
       setReviewedPayments(payQueue.reviewedPayments);
       setDepartmentQr(deptQr);
       setCommonQr(instCommonQr);
+      setTeachingPendingCount((teachingData as any).pendingSubjectTasks?.length || 0);
+      setTeachingSubjectCount((teachingData as any).assignedSubjects?.length || 0);
       if (instCommonQr) {
         setCommonQrTitle(instCommonQr.title || 'Institutional Common UPI Payment QR');
         setCommonQrUpi(instCommonQr.upi_id || '');
@@ -240,25 +247,27 @@ export const HodDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Metrics Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-8 pt-6 border-t border-slate-800">
-          <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800">
-            <span className="text-xs font-bold uppercase text-slate-400 block">Total Requests</span>
-            <span className="text-2xl font-black text-slate-100 font-mono mt-1">{metrics.total}</span>
+        {/* Metrics Row (Only shown in Dashboard B: HOD Final Clearance) */}
+        {workspaceMode === 'hod_final' && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-8 pt-6 border-t border-slate-800">
+            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800">
+              <span className="text-xs font-bold uppercase text-slate-400 block">Total Requests</span>
+              <span className="text-2xl font-black text-slate-100 font-mono mt-1">{metrics.total}</span>
+            </div>
+            <div className="p-4 rounded-xl bg-purple-950/30 border border-purple-500/30">
+              <span className="text-xs font-bold uppercase text-purple-300 block">Awaiting HOD Review</span>
+              <span className="text-2xl font-black text-purple-400 font-mono mt-1">{metrics.readyForHod}</span>
+            </div>
+            <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/30">
+              <span className="text-xs font-bold uppercase text-emerald-300 block">No-Due Cleared</span>
+              <span className="text-2xl font-black text-emerald-400 font-mono mt-1">{metrics.cleared}</span>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800">
+              <span className="text-xs font-bold uppercase text-slate-400 block">In Preceding Review</span>
+              <span className="text-2xl font-black text-blue-400 font-mono mt-1">{metrics.inReview}</span>
+            </div>
           </div>
-          <div className="p-4 rounded-xl bg-purple-950/30 border border-purple-500/30">
-            <span className="text-xs font-bold uppercase text-purple-300 block">Awaiting HOD Review</span>
-            <span className="text-2xl font-black text-purple-400 font-mono mt-1">{metrics.readyForHod}</span>
-          </div>
-          <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/30">
-            <span className="text-xs font-bold uppercase text-emerald-300 block">No-Due Cleared</span>
-            <span className="text-2xl font-black text-emerald-400 font-mono mt-1">{metrics.cleared}</span>
-          </div>
-          <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800">
-            <span className="text-xs font-bold uppercase text-slate-400 block">In Preceding Review</span>
-            <span className="text-2xl font-black text-blue-400 font-mono mt-1">{metrics.inReview}</span>
-          </div>
-        </div>
+        )}
       </div>
 
       {notificationMsg && (
@@ -283,7 +292,63 @@ export const HodDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Tabs: Final Clearance vs Department Payment Review */}
+      {/* Separate Dashboards Switcher: Dashboard B (HOD Final Clearance) vs Dashboard A (Teaching / Subject Approval) */}
+      <div className="glass-panel rounded-2xl p-2 border border-slate-700/80 flex flex-col sm:flex-row gap-2">
+        <button
+          type="button"
+          onClick={() => setWorkspaceMode('hod_final')}
+          className={`flex-1 px-4 py-3 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 ${
+            workspaceMode === 'hod_final'
+              ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/30'
+              : 'bg-slate-900/70 text-slate-300 hover:bg-slate-800 border border-slate-800'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Award className="w-4 h-4" />
+            <span>Dashboard B: HOD Final Clearance</span>
+          </span>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/25">
+            {metrics.readyForHod} ready for HOD
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setWorkspaceMode('teaching')}
+          className={`flex-1 px-4 py-3 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 ${
+            workspaceMode === 'teaching'
+              ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-900/30'
+              : 'bg-slate-900/70 text-slate-300 hover:bg-slate-800 border border-slate-800'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <GraduationCap className="w-4 h-4" />
+            <span>Dashboard A: Teaching / Subject Approval</span>
+          </span>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/25">
+            {teachingSubjectCount} Subject{teachingSubjectCount === 1 ? '' : 's'} • {teachingPendingCount} Pending
+          </span>
+        </button>
+      </div>
+
+      {workspaceMode === 'teaching' ? (
+        <FacultyDashboard
+          embeddedTeachingMode={true}
+          onTeachingDataChanged={() => {
+            if (user?.id) {
+              Promise.all([api.getHodDashboardData(user.id), api.getFacultyDashboardData(user.id)])
+                .then(([hodReqs, teachData]) => {
+                  setRequests(hodReqs);
+                  setTeachingPendingCount((teachData as any).pendingSubjectTasks?.length || 0);
+                  setTeachingSubjectCount((teachData as any).assignedSubjects?.length || 0);
+                })
+                .catch(() => {});
+            }
+          }}
+        />
+      ) : (
+        <>
+          {/* Tabs: Final Clearance vs Department Payment Review */}
       <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
         <button
           type="button"
@@ -780,6 +845,8 @@ export const HodDashboard: React.FC = () => {
         </div>
       </div>
       </>
+      )}
+        </>
       )}
 
       {/* Rejection Modal for HOD */}

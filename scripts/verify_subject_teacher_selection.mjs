@@ -281,14 +281,14 @@ async function runTests() {
     })
   );
 
-  await expectError('Rejects duplicate subject selections', () =>
+  await expectError('Rejects duplicate (subject, same teacher) selections', () =>
     api.createNoDueRequest({
       studentId: student.id,
       academicYear: '2026-2027',
       semester: 5,
       subjectAssignments: [
         { subject_id: osEntry.subject.id, subject_name: osEntry.subject.name, faculty_id: profAnitha.id },
-        { subject_id: osEntry.subject.id, subject_name: osEntry.subject.name, faculty_id: profChaitra.id },
+        { subject_id: osEntry.subject.id, subject_name: osEntry.subject.name, faculty_id: profAnitha.id },
         { subject_id: dbmsEntry.subject.id, subject_name: dbmsEntry.subject.name, faculty_id: profRamesh.id },
         { subject_id: cnEntry.subject.id, subject_name: cnEntry.subject.name, faculty_id: profGirish.id },
       ],

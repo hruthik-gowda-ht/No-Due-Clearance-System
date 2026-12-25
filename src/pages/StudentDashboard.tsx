@@ -76,7 +76,7 @@ export const StudentDashboard: React.FC = () => {
   const [showChangeTeacherModal, setShowChangeTeacherModal] = useState(false);
   const [departmentTeachers, setDepartmentTeachers] = useState<StudentTeacherOption[]>([]);
   const [eligibleSubjectEntries, setEligibleSubjectEntries] = useState<EligibleSubjectWithTeachers[]>([]);
-  const [reassignSubjectTeacherMap, setReassignSubjectTeacherMap] = useState<Record<string, string>>({});
+  const [reassignSubjectTeacherMap, setReassignSubjectTeacherMap] = useState<Record<string, string[]>>({});
   const [selectedNewTeacherIds, setSelectedNewTeacherIds] = useState<string[]>([]);
   const [selectedNewTeacherId, setSelectedNewTeacherId] = useState<string>('');
   const [changeTeacherReason, setChangeTeacherReason] = useState<string>('');
@@ -189,19 +189,22 @@ export const StudentDashboard: React.FC = () => {
       setEligibleSubjectEntries(subjectEntries);
 
       if (activeRequest.subject_selections && activeRequest.subject_selections.length > 0 && subjectEntries.length > 0) {
-        const initMap: Record<string, string> = {};
+        const initMap: Record<string, string[]> = {};
         subjectEntries.forEach((entry) => {
-          const matched = activeRequest.subject_selections!.find(
-            (s) =>
-              (s.subject_id && s.subject_id === entry.subject.id) ||
-              s.subject_name.toLowerCase() === entry.subject.name.toLowerCase()
-          );
-          if (matched?.faculty_id) {
-            initMap[entry.subject.id] = matched.faculty_id;
+          const matchedIds = activeRequest.subject_selections!
+            .filter(
+              (s) =>
+                (s.subject_id && s.subject_id === entry.subject.id) ||
+                s.subject_name.toLowerCase() === entry.subject.name.toLowerCase()
+            )
+            .map((s) => s.faculty_id)
+            .filter((fid): fid is string => Boolean(fid));
+          if (matchedIds.length > 0) {
+            initMap[entry.subject.id] = Array.from(new Set(matchedIds));
           }
         });
         setReassignSubjectTeacherMap(initMap);
-        setSelectedNewTeacherIds(Array.from(new Set(Object.values(initMap).filter(Boolean))));
+        setSelectedNewTeacherIds(Array.from(new Set(Object.values(initMap).flat().filter(Boolean))));
       } else {
         setReassignSubjectTeacherMap({});
         const currentlyAssignedIds = (activeRequest.assigned_faculty_ids && activeRequest.assigned_faculty_ids.length > 0)
@@ -239,16 +242,19 @@ export const StudentDashboard: React.FC = () => {
 
       let result;
       if (isPerSubjectMode) {
-        const subjectAssignments: SubjectTeacherSelection[] = eligibleSubjectEntries.map((entry) => {
-          const fid = reassignSubjectTeacherMap[entry.subject.id] || '';
-          const t = entry.teachers.find((teacher) => teacher.id === fid);
-          return {
-            subject_id: entry.subject.id,
-            subject_code: entry.subject.code,
-            subject_name: entry.subject.name,
-            faculty_id: fid,
-            faculty_name: t?.full_name,
-          };
+        const subjectAssignments: SubjectTeacherSelection[] = [];
+        eligibleSubjectEntries.forEach((entry) => {
+          const fids = Array.from(new Set(reassignSubjectTeacherMap[entry.subject.id] || []));
+          fids.forEach((fid) => {
+            const t = entry.teachers.find((teacher) => teacher.id === fid);
+            subjectAssignments.push({
+              subject_id: entry.subject.id,
+              subject_code: entry.subject.code,
+              subject_name: entry.subject.name,
+              faculty_id: fid,
+              faculty_name: t?.full_name,
+            });
+          });
         });
         const uniqueFacIds = Array.from(
           new Set(subjectAssignments.map((s) => s.faculty_id).filter(Boolean))
@@ -336,13 +342,6 @@ export const StudentDashboard: React.FC = () => {
                 <span className="flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5 text-purple-400" />
                   Semester {user.semester || 5} ({user.batch || '2022-2026'})
-                </span>
-                <span>•</span>
-                <span className="flex items-center gap-1">
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  Advisor: {activeRequest?.assigned_faculty_names && activeRequest.assigned_faculty_names.length > 0
-                    ? activeRequest.assigned_faculty_names.join(', ')
-                    : (activeRequest?.assigned_faculty_name || user.assigned_faculty_name || 'Not Assigned')}
                 </span>
               </p>
             </div>
@@ -1339,27 +1338,46 @@ export const StudentDashboard: React.FC = () => {
                           <span className="font-bold text-slate-100">{entry.subject.name}</span>
                           <span className="font-mono text-[10px] text-blue-400">{entry.subject.code}</span>
                         </div>
-                        <select
-                          value={reassignSubjectTeacherMap[entry.subject.id] || ''}
-                          onChange={(e) => {
-                            const nextMap = {
-                              ...reassignSubjectTeacherMap,
-                              [entry.subject.id]: e.target.value,
-                            };
-                            setReassignSubjectTeacherMap(nextMap);
-                            setSelectedNewTeacherIds(
-                              Array.from(new Set(Object.values(nextMap).filter(Boolean)))
+                        <div className="space-y-1.5">
+                          {entry.teachers.map((t) => {
+                            const selectedForSub = reassignSubjectTeacherMap[entry.subject.id] || [];
+                            const isChecked = selectedForSub.includes(t.id);
+                            return (
+                              <label
+                                key={t.id}
+                                className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer text-xs transition ${
+                                  isChecked
+                                    ? 'bg-emerald-950/35 border-emerald-500/60 text-slate-100'
+                                    : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => {
+                                    const current = reassignSubjectTeacherMap[entry.subject.id] || [];
+                                    const nextForSub = current.includes(t.id)
+                                      ? current.filter((id) => id !== t.id)
+                                      : [...current, t.id];
+                                    const nextMap = {
+                                      ...reassignSubjectTeacherMap,
+                                      [entry.subject.id]: nextForSub,
+                                    };
+                                    setReassignSubjectTeacherMap(nextMap);
+                                    setSelectedNewTeacherIds(
+                                      Array.from(new Set(Object.values(nextMap).flat().filter(Boolean)))
+                                    );
+                                  }}
+                                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-emerald-500"
+                                />
+                                <span className="font-semibold text-slate-100">{t.full_name}</span>
+                                {t.designation && (
+                                  <span className="text-[10px] text-slate-400">({t.designation})</span>
+                                )}
+                              </label>
                             );
-                          }}
-                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
-                        >
-                          <option value="">-- Select Teacher --</option>
-                          {entry.teachers.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.designation ? `${t.full_name} (${t.designation})` : t.full_name}
-                            </option>
-                          ))}
-                        </select>
+                          })}
+                        </div>
                       </div>
                     ))}
                   </div>
