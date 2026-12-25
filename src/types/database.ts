@@ -391,7 +391,38 @@ export interface StaffSubjectAssignment {
   assigned_by?: string;
   assigned_by_name?: string;
   assigned_by_role?: 'admin' | 'faculty' | 'hod' | string;
-  assignment_source?: 'admin' | 'faculty_self' | 'hod_self' | 'profile_sync';
+  assignment_source?:
+    | 'admin'
+    | 'faculty_self'
+    | 'hod_self'
+    | 'faculty_created_approved'
+    | 'profile_sync';
+  creation_request_id?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export type SubjectCreationRequestStatus = 'PENDING_ADMIN_APPROVAL' | 'APPROVED' | 'REJECTED';
+
+export interface SubjectCreationRequest {
+  id: string;
+  subject_name: string;
+  subject_code: string;
+  department_id: string;
+  department_name: string;
+  academic_year: string;
+  semester: number;
+  requested_by_id: string;
+  requested_by_name: string;
+  requested_by_role: 'faculty' | 'hod' | string;
+  requested_by_staff_id?: string;
+  status: SubjectCreationRequestStatus;
+  reviewed_by_id?: string;
+  reviewed_by_name?: string;
+  reviewed_at?: string;
+  rejection_reason?: string;
+  created_subject_id?: string;
+  created_assignment_id?: string;
   created_at: string;
   updated_at?: string;
 }
@@ -837,7 +868,14 @@ export function getAuditActivityCategory(action?: string): AuditCategoryType {
     return 'account_status';
   }
   if (act.includes('PASSWORD')) return 'password_reset';
-  if (act.includes('SUBJECT_ASSIGNMENT') || act.includes('ASSIGN_TEACHER_SUBJECT') || act.includes('STAFF_RESPONSIBILITIES') || act.includes('TEACHING_SUBJECT')) {
+  if (
+    act.includes('SUBJECT_ASSIGNMENT') ||
+    act.includes('ASSIGN_TEACHER_SUBJECT') ||
+    act.includes('STAFF_RESPONSIBILITIES') ||
+    act.includes('TEACHING_SUBJECT') ||
+    act.includes('SUBJECT_REQUEST') ||
+    act.includes('REQUEST_NEW_SUBJECT')
+  ) {
     return 'subject_assignment';
   }
   if (act.includes('REASSIGN')) return 'teacher_reassignment';
@@ -884,6 +922,9 @@ export function formatAuditActionLabel(action?: string): string {
     ASSIGN_TEACHER_SUBJECT: 'Teacher Subject Assigned (Admin)',
     ADD_SELF_TEACHING_SUBJECT: 'Teaching Subject Self-Added',
     REMOVE_SELF_TEACHING_SUBJECT: 'Self-Added Teaching Subject Removed',
+    REQUEST_NEW_SUBJECT: 'New Catalog Subject Requested',
+    APPROVE_NEW_SUBJECT_REQUEST: 'New Catalog Subject Request Approved',
+    REJECT_NEW_SUBJECT_REQUEST: 'New Catalog Subject Request Rejected',
     REMOVE_TEACHER_SUBJECT_ASSIGNMENT: 'Teacher Subject Assignment Removed',
     STAFF_RESPONSIBILITIES_UPDATED: 'Staff Responsibilities / Subjects Updated',
     SUBMIT_CLEARANCE_REQUEST: 'Clearance Request Created',

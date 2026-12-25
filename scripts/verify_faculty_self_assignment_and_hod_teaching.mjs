@@ -50,7 +50,7 @@ async function run() {
     facDashSrc.includes('MyTeachingSubjectsPanel') &&
       facDashSrc.includes('My Teaching Subjects') &&
       facDashSrc.includes('embeddedTeachingMode') &&
-      selfPanelSrc.includes('Select Subject from Catalog')
+      selfPanelSrc.includes('Select Existing Subject')
   );
   check(
     'HodDashboard renders two separate sections: Dashboard A Teaching & Dashboard B HOD Final Clearance cleanly',

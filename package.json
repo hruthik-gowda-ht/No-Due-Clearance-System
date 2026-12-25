@@ -30,7 +30,8 @@
     "verify:new-student-teachers": "npx tsx scripts/verify_new_student_teacher_visibility.mjs",
     "verify:multi-teachers-same-subject": "npx tsx scripts/verify_multi_teachers_same_subject.mjs",
     "verify:faculty-scope": "npx tsx scripts/verify_faculty_dashboard_teacher_scope.mjs",
-    "verify:self-assign-hod": "npx tsx scripts/verify_faculty_self_assignment_and_hod_teaching.mjs"
+    "verify:self-assign-hod": "npx tsx scripts/verify_faculty_self_assignment_and_hod_teaching.mjs",
+    "verify:subject-creation": "npx tsx scripts/verify_subject_creation_requests.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

@@ -916,7 +916,11 @@ export const TeacherAcademicAssignmentPanel: React.FC<TeacherAcademicAssignmentP
                         {a.academic_year} • Sem {a.semester}
                       </td>
                       <td className="py-3 px-4">
-                        {isSelfAdded ? (
+                        {a.assignment_source === 'faculty_created_approved' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                            Faculty-Created / Admin-Approved
+                          </span>
+                        ) : isSelfAdded ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px] font-bold">
                             Self-Added ({isHodStaff ? 'HOD' : 'Faculty'})
                           </span>

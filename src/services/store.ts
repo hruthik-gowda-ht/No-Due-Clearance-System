@@ -31,6 +31,8 @@ import {
   AttendanceStatusType,
   Subject,
   StaffSubjectAssignment,
+  SubjectCreationRequest,
+  SubjectCreationRequestStatus,
   StudentSubjectEnrollment,
   RequestFacultyAssignment,
   FacultyReviewTask,
@@ -62,6 +64,7 @@ export const STORAGE_KEYS = {
   TEACHER_APPROVAL_DECISIONS: 'cit_v2_teacher_approval_decisions',
   SUBJECTS: 'cit_v2_subjects',
   STAFF_SUBJECT_ASSIGNMENTS: 'cit_v2_staff_subject_assignments',
+  SUBJECT_CREATION_REQUESTS: 'cit_v2_subject_creation_requests',
   STUDENT_SUBJECT_ENROLLMENTS: 'cit_v2_student_subject_enrollments',
   REQUEST_FACULTY_ASSIGNMENTS: 'cit_v2_request_faculty_assignments',
   FACULTY_REVIEW_TASKS: 'cit_v2_faculty_review_tasks',
@@ -347,6 +350,7 @@ export function initializeEngine(): void {
   if (!hasKey(STORAGE_KEYS.DEPARTMENTS)) set(STORAGE_KEYS.DEPARTMENTS, SEED_DEPARTMENTS);
   if (!hasKey(STORAGE_KEYS.SUBJECTS)) set(STORAGE_KEYS.SUBJECTS, []);
   if (!hasKey(STORAGE_KEYS.STAFF_SUBJECT_ASSIGNMENTS)) set(STORAGE_KEYS.STAFF_SUBJECT_ASSIGNMENTS, []);
+  if (!hasKey(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS)) set(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, []);
   if (!hasKey(STORAGE_KEYS.ACADEMIC_PERIODS)) set(STORAGE_KEYS.ACADEMIC_PERIODS, SEED_ACADEMIC_PERIODS);
   if (!hasKey(STORAGE_KEYS.SETTINGS)) set(STORAGE_KEYS.SETTINGS, SEED_SETTINGS);
   if (!hasKey(STORAGE_KEYS.PAYMENT_QRS)) set(STORAGE_KEYS.PAYMENT_QRS, SEED_PAYMENT_QRS);
@@ -3367,6 +3371,442 @@ export const Engine = {
     );
 
     return { removed: target };
+  },
+
+  // ----------------------------------------------------------------------------
+  // NEW SUBJECT CATALOG REQUEST & ADMIN APPROVAL WORKFLOW
+  // ----------------------------------------------------------------------------
+  getSubjectCreationRequests(params?: {
+    requesterId?: string;
+    status?: SubjectCreationRequestStatus;
+  }): SubjectCreationRequest[] {
+    const all = get<SubjectCreationRequest[]>(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, []);
+    let scoped = all;
+
+    if (params?.requesterId) {
+      const caller = this.getProfileById(params.requesterId);
+      if (!caller) return [];
+      if (caller.role === 'faculty' || caller.role === 'hod') {
+        scoped = all.filter((r) => r.requested_by_id === caller.id);
+      } else if (caller.role !== 'admin') {
+        throw new Error('Unauthorized: Only Administrators or authorized teaching staff may inspect subject creation requests.');
+      }
+    }
+
+    if (params?.status) {
+      scoped = scoped.filter((r) => r.status === params.status);
+    }
+
+    return [...scoped].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  },
+
+  requestNewCatalogSubject(params: {
+    staffId: string;
+    subjectName: string;
+    subjectCode: string;
+    departmentId: string;
+    academicYear: string;
+    semester: number;
+  }): SubjectCreationRequest {
+    const caller = this.getProfileById(params.staffId);
+    if (!caller || (caller.role !== 'faculty' && caller.role !== 'hod')) {
+      throw new Error('Unauthorized: Only active, Admin-verified Faculty or HOD teaching accounts may request new subjects.');
+    }
+    if (!caller.is_active) {
+      throw new Error('Access Denied: Inactive staff accounts cannot request new catalog subjects.');
+    }
+    if (caller.is_verified === false || caller.verification_status !== 'VERIFIED') {
+      throw new Error('Access Denied: Only Admin-verified staff accounts can request new catalog subjects.');
+    }
+
+    const cleanName = (params.subjectName || '').trim().replace(/\s+/g, ' ');
+    if (cleanName.length < 2) {
+      throw new Error('Subject Name is required (minimum 2 characters).');
+    }
+
+    const cleanCode = (params.subjectCode || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleanCode || cleanCode.length < 2 || !/^[A-Z0-9_-]+$/.test(cleanCode)) {
+      throw new Error('Valid Subject Code is required (e.g. ISE503 — letters/numbers, min 2 characters).');
+    }
+
+    if (!params.departmentId || !params.departmentId.trim()) {
+      throw new Error('Department / Branch selection is required.');
+    }
+    const deptObj = this.getDepartments().find(
+      (d) =>
+        this.isDepartmentMatch(d.id, params.departmentId) ||
+        this.isDepartmentMatch(d.code, params.departmentId) ||
+        this.isDepartmentMatch(d.name, params.departmentId)
+    );
+    if (!deptObj || !deptObj.is_active) {
+      throw new Error('Selected department / branch is invalid or inactive.');
+    }
+
+    if (!Number.isInteger(params.semester) || params.semester < 1 || params.semester > 8) {
+      throw new Error('Valid semester (1–8) is required.');
+    }
+
+    const targetYear = this.normalizeAcademicYear(params.academicYear);
+    if (!targetYear || !/^\d{4}-\d{4}$/.test(targetYear)) {
+      throw new Error('Valid Academic Year (e.g. 2026-2027) is required.');
+    }
+
+    // 1. Check duplicate subject code or name inside existing Subject Catalog for same department & academic period
+    const existingSubjects = get<Subject[]>(STORAGE_KEYS.SUBJECTS, []);
+    const duplicateCatalogCode = existingSubjects.find(
+      (s) =>
+        s.code.trim().toUpperCase() === cleanCode &&
+        (this.isDepartmentMatch(s.department_id, deptObj.id) ||
+          this.isDepartmentMatch(s.department_name, deptObj.name)) &&
+        s.semester === params.semester &&
+        (!s.academic_year || this.isAcademicYearMatch(s.academic_year, targetYear))
+    );
+    if (duplicateCatalogCode) {
+      throw new Error(
+        `Duplicate Subject Code rejected: Code "${cleanCode}" (${duplicateCatalogCode.name}) already exists in ${deptObj.name} Semester ${params.semester} (${targetYear}). Select the existing catalog subject instead.`
+      );
+    }
+
+    const duplicateCatalogName = existingSubjects.find(
+      (s) =>
+        s.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+        (this.isDepartmentMatch(s.department_id, deptObj.id) ||
+          this.isDepartmentMatch(s.department_name, deptObj.name)) &&
+        s.semester === params.semester &&
+        (!s.academic_year || this.isAcademicYearMatch(s.academic_year, targetYear))
+    );
+    if (duplicateCatalogName) {
+      throw new Error(
+        `Duplicate Subject rejected: "${duplicateCatalogName.name}" (${duplicateCatalogName.code}) already exists in ${deptObj.name} Semester ${params.semester} (${targetYear}). Select the existing catalog subject instead.`
+      );
+    }
+
+    // 2. Check duplicate pending requests in SUBJECT_CREATION_REQUESTS
+    const requests = get<SubjectCreationRequest[]>(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, []);
+    const duplicatePending = requests.find(
+      (r) =>
+        r.status === 'PENDING_ADMIN_APPROVAL' &&
+        (this.isDepartmentMatch(r.department_id, deptObj.id) ||
+          this.isDepartmentMatch(r.department_name, deptObj.name)) &&
+        r.semester === params.semester &&
+        this.isAcademicYearMatch(r.academic_year, targetYear) &&
+        (r.subject_code.trim().toUpperCase() === cleanCode ||
+          r.subject_name.trim().toLowerCase() === cleanName.toLowerCase())
+    );
+    if (duplicatePending) {
+      throw new Error(
+        `Duplicate Request rejected: A Pending Admin Approval request for "${duplicatePending.subject_name}" (${duplicatePending.subject_code}) already exists for ${deptObj.name} Semester ${params.semester} (${targetYear}).`
+      );
+    }
+
+    const now = new Date().toISOString();
+    const created: SubjectCreationRequest = {
+      id: `subreq-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      subject_name: cleanName,
+      subject_code: cleanCode,
+      department_id: deptObj.id,
+      department_name: deptObj.name,
+      academic_year: targetYear,
+      semester: params.semester,
+      requested_by_id: caller.id,
+      requested_by_name: caller.full_name,
+      requested_by_role: caller.role,
+      requested_by_staff_id: caller.staff_id,
+      status: 'PENDING_ADMIN_APPROVAL',
+      created_at: now,
+      updated_at: now,
+    };
+
+    requests.unshift(created);
+    set(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, requests);
+
+    // Notify all active administrators
+    this.getProfiles()
+      .filter((p) => p.role === 'admin' && p.is_active)
+      .forEach((adm) => {
+        this.createNotification(
+          adm.id,
+          'New Subject Request Awaiting Approval',
+          `${caller.full_name} requested new catalog subject "${cleanName}" (${cleanCode}) for ${deptObj.code} Semester ${params.semester} (${targetYear}).`,
+          'action_required',
+          '/admin'
+        );
+      });
+
+    this.logAudit(
+      caller.id,
+      caller.role,
+      'REQUEST_NEW_SUBJECT',
+      'subject_creation_requests',
+      created.id,
+      null,
+      {
+        subject_name: cleanName,
+        subject_code: cleanCode,
+        department_id: deptObj.id,
+        department_name: deptObj.name,
+        semester: params.semester,
+        academic_year: targetYear,
+        status: 'PENDING_ADMIN_APPROVAL',
+        requested_by: caller.full_name,
+      },
+      {
+        department: deptObj.name,
+        summary: `${caller.full_name} requested new catalog subject "${cleanName}" (${cleanCode}) for ${deptObj.code} Sem ${params.semester} (${targetYear})`,
+      }
+    );
+
+    return created;
+  },
+
+  approveNewSubjectRequest(params: {
+    requestId: string;
+    adminId: string;
+  }): {
+    request: SubjectCreationRequest;
+    subject: Subject;
+    assignment: StaffSubjectAssignment;
+  } {
+    const admin = this.getProfileById(params.adminId);
+    if (!admin || admin.role !== 'admin' || !admin.is_active) {
+      throw new Error('Unauthorized: Only active Administrators can approve new subjects into the institutional Subject Catalog.');
+    }
+
+    const requests = get<SubjectCreationRequest[]>(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, []);
+    const idx = requests.findIndex((r) => r.id === params.requestId);
+    if (idx === -1) {
+      throw new Error('Subject creation request not found.');
+    }
+
+    const targetReq = requests[idx];
+    if (targetReq.status !== 'PENDING_ADMIN_APPROVAL') {
+      throw new Error(`Decision Blocked: Subject request "${targetReq.subject_name}" is already ${targetReq.status}.`);
+    }
+
+    const requester = this.getProfileById(targetReq.requested_by_id);
+    if (
+      !requester ||
+      (requester.role !== 'faculty' && requester.role !== 'hod') ||
+      !requester.is_active ||
+      requester.is_verified === false ||
+      requester.verification_status !== 'VERIFIED'
+    ) {
+      throw new Error('Approval Blocked: Requesting faculty/HOD account is no longer active and Admin-verified.');
+    }
+
+    // Strict duplicate check against official Subject Catalog right before approval
+    const subjects = get<Subject[]>(STORAGE_KEYS.SUBJECTS, []);
+    const dupCode = subjects.find(
+      (s) =>
+        s.code.trim().toUpperCase() === targetReq.subject_code.trim().toUpperCase() &&
+        (this.isDepartmentMatch(s.department_id, targetReq.department_id) ||
+          this.isDepartmentMatch(s.department_name, targetReq.department_name)) &&
+        s.semester === targetReq.semester &&
+        (!s.academic_year || this.isAcademicYearMatch(s.academic_year, targetReq.academic_year))
+    );
+    if (dupCode) {
+      throw new Error(
+        `Duplicate Subject Detected: Catalog subject code "${dupCode.code}" (${dupCode.name}) already exists for ${targetReq.department_name} Semester ${targetReq.semester} (${targetReq.academic_year}).`
+      );
+    }
+
+    const dupName = subjects.find(
+      (s) =>
+        s.name.trim().toLowerCase() === targetReq.subject_name.trim().toLowerCase() &&
+        (this.isDepartmentMatch(s.department_id, targetReq.department_id) ||
+          this.isDepartmentMatch(s.department_name, targetReq.department_name)) &&
+        s.semester === targetReq.semester &&
+        (!s.academic_year || this.isAcademicYearMatch(s.academic_year, targetReq.academic_year))
+    );
+    if (dupName) {
+      throw new Error(
+        `Duplicate Subject Detected: Catalog subject "${dupName.name}" (${dupName.code}) already exists for ${targetReq.department_name} Semester ${targetReq.semester} (${targetReq.academic_year}).`
+      );
+    }
+
+    const now = new Date().toISOString();
+    const newSub: Subject = {
+      id: `sub-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      code: targetReq.subject_code.trim().toUpperCase(),
+      name: targetReq.subject_name.trim(),
+      department_id: targetReq.department_id,
+      department_name: targetReq.department_name,
+      semester: targetReq.semester,
+      academic_year: targetReq.academic_year,
+      credits: 4,
+      is_catalog: true,
+      created_at: now,
+    };
+    subjects.push(newSub);
+    set(STORAGE_KEYS.SUBJECTS, subjects);
+
+    // Automatically create verified teaching assignment marked Faculty-Created / Admin-Approved
+    const assignments = get<StaffSubjectAssignment[]>(STORAGE_KEYS.STAFF_SUBJECT_ASSIGNMENTS, []);
+    const duplicateAssign = assignments.find(
+      (a) =>
+        a.faculty_id === requester.id &&
+        a.is_active !== false &&
+        this.isDepartmentMatch(a.department_id, newSub.department_id) &&
+        (a.subject_id === newSub.id || a.subject_name.trim().toLowerCase() === newSub.name.toLowerCase()) &&
+        a.semester === newSub.semester &&
+        this.isAcademicYearMatch(a.academic_year, newSub.academic_year)
+    );
+    if (duplicateAssign) {
+      throw new Error('Duplicate teaching assignment already exists for requester on this subject.');
+    }
+
+    const createdAssignment: StaffSubjectAssignment = {
+      id: `ssa-fca-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      faculty_id: requester.id,
+      faculty_name: requester.full_name,
+      staff_role: requester.role,
+      subject_id: newSub.id,
+      subject_code: newSub.code,
+      subject_name: newSub.name,
+      department_id: newSub.department_id,
+      department_name: newSub.department_name,
+      semester: newSub.semester,
+      academic_year: newSub.academic_year,
+      is_active: true,
+      assigned_by: admin.id,
+      assigned_by_name: admin.full_name,
+      assigned_by_role: 'admin',
+      assignment_source: 'faculty_created_approved',
+      creation_request_id: targetReq.id,
+      created_at: now,
+      updated_at: now,
+    };
+    assignments.push(createdAssignment);
+    set(STORAGE_KEYS.STAFF_SUBJECT_ASSIGNMENTS, assignments);
+
+    // Sync requester profile summary cleanly (without modifying historical student requests)
+    const profiles = this.getProfiles();
+    const profIdx = profiles.findIndex((p) => p.id === requester.id);
+    if (profIdx !== -1) {
+      const currentAssigns = this.getTeacherAssignedSubjects(requester.id).map((a) => ({
+        subject_id: a.subject_id,
+        subject_code: a.subject_code,
+        subject_name: a.subject_name,
+        department_id: a.department_id,
+        department_name: a.department_name,
+        semester: a.semester,
+        academic_year: a.academic_year,
+      }));
+      profiles[profIdx].subject_assignments = currentAssigns;
+      profiles[profIdx].subjects = Array.from(new Set(currentAssigns.map((a) => a.subject_name)));
+      set(STORAGE_KEYS.PROFILES, profiles);
+    }
+
+    targetReq.status = 'APPROVED';
+    targetReq.reviewed_by_id = admin.id;
+    targetReq.reviewed_by_name = admin.full_name;
+    targetReq.reviewed_at = now;
+    targetReq.created_subject_id = newSub.id;
+    targetReq.created_assignment_id = createdAssignment.id;
+    targetReq.updated_at = now;
+    requests[idx] = targetReq;
+    set(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, requests);
+
+    this.createNotification(
+      requester.id,
+      'New Subject Request Approved',
+      `Administrator ${admin.full_name} approved "${newSub.name}" (${newSub.code}). The subject is now in the catalog and automatically assigned to your teaching profile.`,
+      'success',
+      requester.role === 'hod' ? '/hod' : '/faculty'
+    );
+
+    this.logAudit(
+      admin.id,
+      'admin',
+      'APPROVE_NEW_SUBJECT_REQUEST',
+      'subject_creation_requests',
+      targetReq.id,
+      { status: 'PENDING_ADMIN_APPROVAL' },
+      {
+        status: 'APPROVED',
+        subject_id: newSub.id,
+        subject_code: newSub.code,
+        subject_name: newSub.name,
+        assignment_id: createdAssignment.id,
+        assignment_source: 'faculty_created_approved',
+        assigned_faculty_id: requester.id,
+        assigned_faculty_name: requester.full_name,
+      },
+      {
+        department: newSub.department_name,
+        summary: `Admin ${admin.full_name} approved new subject "${newSub.name}" (${newSub.code}) requested by ${requester.full_name} and auto-assigned it as Faculty-Created / Admin-Approved`,
+      }
+    );
+
+    return { request: targetReq, subject: newSub, assignment: createdAssignment };
+  },
+
+  rejectNewSubjectRequest(params: {
+    requestId: string;
+    adminId: string;
+    reason: string;
+  }): SubjectCreationRequest {
+    const admin = this.getProfileById(params.adminId);
+    if (!admin || admin.role !== 'admin' || !admin.is_active) {
+      throw new Error('Unauthorized: Only active Administrators can reject subject creation requests.');
+    }
+
+    const cleanReason = (params.reason || '').trim();
+    if (!cleanReason) {
+      throw new Error('Rejection reason is mandatory when rejecting a new subject request.');
+    }
+
+    const requests = get<SubjectCreationRequest[]>(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, []);
+    const idx = requests.findIndex((r) => r.id === params.requestId);
+    if (idx === -1) {
+      throw new Error('Subject creation request not found.');
+    }
+
+    const targetReq = requests[idx];
+    if (targetReq.status !== 'PENDING_ADMIN_APPROVAL') {
+      throw new Error(`Decision Blocked: Subject request "${targetReq.subject_name}" is already ${targetReq.status}.`);
+    }
+
+    const now = new Date().toISOString();
+    targetReq.status = 'REJECTED';
+    targetReq.rejection_reason = cleanReason;
+    targetReq.reviewed_by_id = admin.id;
+    targetReq.reviewed_by_name = admin.full_name;
+    targetReq.reviewed_at = now;
+    targetReq.updated_at = now;
+    requests[idx] = targetReq;
+    set(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, requests);
+
+    this.createNotification(
+      targetReq.requested_by_id,
+      'New Subject Request Rejected',
+      `Administrator ${admin.full_name} rejected subject request "${targetReq.subject_name}" (${targetReq.subject_code}): ${cleanReason}`,
+      'action_required',
+      targetReq.requested_by_role === 'hod' ? '/hod' : '/faculty'
+    );
+
+    this.logAudit(
+      admin.id,
+      'admin',
+      'REJECT_NEW_SUBJECT_REQUEST',
+      'subject_creation_requests',
+      targetReq.id,
+      { status: 'PENDING_ADMIN_APPROVAL' },
+      {
+        status: 'REJECTED',
+        rejection_reason: cleanReason,
+        subject_code: targetReq.subject_code,
+        subject_name: targetReq.subject_name,
+      },
+      {
+        department: targetReq.department_name,
+        summary: `Admin ${admin.full_name} rejected new subject request "${targetReq.subject_name}" (${targetReq.subject_code}) from ${targetReq.requested_by_name}: ${cleanReason}`,
+      }
+    );
+
+    return targetReq;
   },
 
   getSubjectsWithEligibleTeachers(params: {

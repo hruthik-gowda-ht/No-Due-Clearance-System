@@ -11,6 +11,7 @@ import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 import { PasswordRequirements, PasswordInput } from '../components/PasswordRequirements';
 import { TeacherSubjectAssignmentsEditor } from '../components/TeacherSubjectAssignmentsEditor';
 import { TeacherAcademicAssignmentPanel } from '../components/TeacherAcademicAssignmentPanel';
+import { NewSubjectRequestsPanel } from '../components/NewSubjectRequestsPanel';
 import { AuditLogInspectModal } from '../components/AuditLogInspectModal';
 import {
   UserProfile,
@@ -25,6 +26,7 @@ import {
   UserRole,
   NoDueRequest,
   TeacherSubjectInput,
+  SubjectCreationRequest,
 } from '../types/database';
 import {
   ShieldAlert,
@@ -81,13 +83,14 @@ export const AdminDashboard: React.FC = () => {
   const [isInspectLoading, setIsInspectLoading] = useState(false);
   const [inspectError, setInspectError] = useState<string | null>(null);
   const [requests, setRequests] = useState<NoDueRequest[]>([]);
+  const [subjectCreationRequests, setSubjectCreationRequests] = useState<SubjectCreationRequest[]>([]);
   const [threshold, setThreshold] = useState<number>(85);
   const [condonationAllowed, setCondonationAllowed] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(true);
   const [dbError, setDbError] = useState<string | null>(null);
 
-  // Active Tab: users, verifications, teacher-assignments, requests, departments, provisioning, settings, qrs, audits
-  const [activeTab, setActiveTab] = useState<'users' | 'verifications' | 'teacher-assignments' | 'requests' | 'departments' | 'provisioning' | 'settings' | 'qrs' | 'audits'>('users');
+  // Active Tab: users, verifications, teacher-assignments, subject-requests, requests, departments, provisioning, settings, qrs, audits
+  const [activeTab, setActiveTab] = useState<'users' | 'verifications' | 'teacher-assignments' | 'subject-requests' | 'requests' | 'departments' | 'provisioning' | 'settings' | 'qrs' | 'audits'>('users');
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [assigningFacultyMap, setAssigningFacultyMap] = useState<Record<string, string>>({});
@@ -160,6 +163,7 @@ export const AdminDashboard: React.FC = () => {
       setCommonQr((data as any).commonQr || null);
       setAuditLogs(data.auditLogs || []);
       setRequests((data as any).requests || []);
+      setSubjectCreationRequests((data as any).subjectCreationRequests || []);
 
       if (data.departments && data.departments.length > 0 && !provDeptId) {
         setProvDeptId(data.departments[0].id);
@@ -763,6 +767,32 @@ export const AdminDashboard: React.FC = () => {
             <Layers className="w-4 h-4" />
             Teacher Subject &amp; Academic Assignment
           </button>
+
+          {(() => {
+            const pendingNewSubCount = subjectCreationRequests.filter(
+              (r) => r.status === 'PENDING_ADMIN_APPROVAL'
+            ).length;
+            return (
+              <button
+                type="button"
+                id="tab-admin-subject-requests"
+                onClick={() => setActiveTab('subject-requests')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+                  activeTab === 'subject-requests'
+                    ? 'bg-rose-600 text-white shadow-md'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+                }`}
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Subject Requests</span>
+                {pendingNewSubCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 font-black text-[10px] animate-pulse">
+                    {pendingNewSubCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
 
           <button
             type="button"
@@ -1911,6 +1941,17 @@ export const AdminDashboard: React.FC = () => {
         <TeacherAcademicAssignmentPanel
           adminId={user.id}
           profiles={profiles}
+          departments={departments}
+          onDataChanged={loadData}
+          onNotify={setNotificationMsg}
+        />
+      )}
+
+      {/* New Subject Requests (Approve / Reject Missing Catalog Subjects Requested by Staff) */}
+      {activeTab === 'subject-requests' && (
+        <NewSubjectRequestsPanel
+          adminId={user.id}
+          requests={subjectCreationRequests}
           departments={departments}
           onDataChanged={loadData}
           onNotify={setNotificationMsg}

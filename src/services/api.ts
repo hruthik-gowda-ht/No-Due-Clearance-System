@@ -31,6 +31,8 @@ import {
   IndependentTeacherRequestSummary,
   Subject,
   StaffSubjectAssignment,
+  SubjectCreationRequest,
+  SubjectCreationRequestStatus,
   SubjectTeacherSelection,
   EligibleSubjectWithTeachers,
   StudentTeacherOption,
@@ -481,6 +483,43 @@ export const api = {
     staffId: string;
   }): Promise<{ removed: StaffSubjectAssignment }> {
     return Engine.removeSelfTeachingSubject(params);
+  },
+
+  async getSubjectCreationRequests(params?: {
+    requesterId?: string;
+    status?: SubjectCreationRequestStatus;
+  }): Promise<SubjectCreationRequest[]> {
+    return Engine.getSubjectCreationRequests(params);
+  },
+
+  async requestNewCatalogSubject(params: {
+    staffId: string;
+    subjectName: string;
+    subjectCode: string;
+    departmentId: string;
+    academicYear: string;
+    semester: number;
+  }): Promise<SubjectCreationRequest> {
+    return Engine.requestNewCatalogSubject(params);
+  },
+
+  async approveNewSubjectRequest(params: {
+    requestId: string;
+    adminId: string;
+  }): Promise<{
+    request: SubjectCreationRequest;
+    subject: Subject;
+    assignment: StaffSubjectAssignment;
+  }> {
+    return Engine.approveNewSubjectRequest(params);
+  },
+
+  async rejectNewSubjectRequest(params: {
+    requestId: string;
+    adminId: string;
+    reason: string;
+  }): Promise<SubjectCreationRequest> {
+    return Engine.rejectNewSubjectRequest(params);
   },
 
   async cleanupDatabaseDemoData(adminId: string): Promise<{
@@ -1504,6 +1543,7 @@ export const api = {
       auditLogs: Engine.getAuditLogs(),
       settings: Engine.getSettings(),
       requests: Engine.getRequests(),
+      subjectCreationRequests: Engine.getSubjectCreationRequests(),
     };
   },
 
