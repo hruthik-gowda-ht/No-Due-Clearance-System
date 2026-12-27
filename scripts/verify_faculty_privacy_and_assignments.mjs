@@ -235,8 +235,13 @@ async function run() {
 
   check('ISE Sem 5 shows CN and DBMS', Boolean(iseCn && iseDbms) && iseSem5Subjects.length === 2);
   check(
-    'ISE Sem 5 CN shows ONLY Teacher A (excludes Teacher B CSE, Teacher C Sem 3, Unverified, Unassigned, Inactive)',
-    iseCn?.teachers.length === 1 && iseCn.teachers[0].id === teacherA.id,
+    'ISE Sem 5 CN shows both active CN teachers across departments (Teacher A ISE & Teacher B CSE) and excludes Teacher C Sem 3, Unverified, Unassigned, Inactive',
+    iseCn?.teachers.length === 2 &&
+      iseCn.teachers.some((t) => t.id === teacherA.id) &&
+      iseCn.teachers.some((t) => t.id === teacherB.id) &&
+      !iseCn.teachers.some((t) =>
+        [teacherC.id, teacherUnverified.id, teacherUnassigned.id, teacherInactive.id].includes(t.id)
+      ),
     JSON.stringify(iseCn?.teachers)
   );
   check(
@@ -405,24 +410,40 @@ async function run() {
   );
 
   // Test deactivate/reactivate assignment toggle
-  const toggledOff = await api.toggleTeacherSubjectAssignmentStatus({
+  const toggledOffCross = await api.toggleTeacherSubjectAssignmentStatus({
     assignmentId: crossAssignB.id,
     isActive: false,
     adminId: admin.id,
   });
-  check('Admin can deactivate an assignment without deleting record', toggledOff.is_active === false);
+  const toggledOffCse = await api.toggleTeacherSubjectAssignmentStatus({
+    assignmentId: assignB.id,
+    isActive: false,
+    adminId: admin.id,
+  });
+  check(
+    'Admin can deactivate assignments without deleting records',
+    toggledOffCross.is_active === false && toggledOffCse.is_active === false
+  );
   const iseSem5AfterToggleOff = await api.getSubjectsWithEligibleTeachers(iseDept.id, 5, '2026-2027');
   check(
-    'Deactivated teacher assignment disappears from future student CN selection',
+    'Deactivated teacher assignments disappear from future student CN selection',
     !iseSem5AfterToggleOff.find((s) => s.subject.name === 'CN')?.teachers.some((t) => t.id === teacherB.id)
   );
 
-  const toggledOn = await api.toggleTeacherSubjectAssignmentStatus({
+  const toggledOnCross = await api.toggleTeacherSubjectAssignmentStatus({
     assignmentId: crossAssignB.id,
     isActive: true,
     adminId: admin.id,
   });
-  check('Admin can re-activate assignment cleanly', toggledOn.is_active === true);
+  const toggledOnCse = await api.toggleTeacherSubjectAssignmentStatus({
+    assignmentId: assignB.id,
+    isActive: true,
+    adminId: admin.id,
+  });
+  check(
+    'Admin can re-activate assignments cleanly',
+    toggledOnCross.is_active === true && toggledOnCse.is_active === true
+  );
 
   // Verify unassigned CSE student cannot select ISE-only Teacher A without an assignment in CSE Sem 5
   const cseStudent = await api.registerStudent({

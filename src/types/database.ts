@@ -513,6 +513,12 @@ export interface TeacherApprovalDecision {
   created_at: string;
 }
 
+export type FacultyStageState =
+  | 'PENDING'
+  | 'PENDING_PAYMENT'
+  | 'PAYMENT_VERIFICATION_PENDING'
+  | 'COMPLETED';
+
 export type IndependentTeacherStatus =
   | 'APPROVED'
   | 'PENDING'
@@ -558,6 +564,9 @@ export interface SubjectAttendanceRecord {
   approved_at?: string;
   approval_remarks?: string;
   rejection_remarks?: string;
+  resolution_type?: 'TEACHER_APPROVED' | 'PAYMENT_VERIFIED';
+  resolved_by_payment_id?: string;
+  rejection_id?: string;
   is_locked?: boolean;
   remarks?: string;
   entered_at?: string;
@@ -609,6 +618,8 @@ export interface PaymentQrConfig {
   default_amount?: number;
   instructions: string;
   is_active: boolean;
+  is_demo?: boolean;
+  demo_banner?: string;
   updated_by?: string;
   updated_by_name?: string;
   updated_at: string;
@@ -680,7 +691,7 @@ export interface PaymentSubmission {
   department?: string;
   department_id?: string;
   authority: AuthorityType;
-  amount: number;
+  amount?: number;
   screenshot_url: string;
   transaction_reference?: string;
   student_notes?: string;
@@ -691,6 +702,11 @@ export interface PaymentSubmission {
   verified_by_name?: string;
   verified_at?: string;
   resubmission_of?: string;
+  rejection_id?: string;
+  subject_record_id?: string;
+  subject_name?: string;
+  faculty_id?: string;
+  faculty_name?: string;
   created_at: string;
 }
 
@@ -700,6 +716,8 @@ export interface RejectionHistoryItem {
   clearance_item_id?: string;
   subject_record_id?: string;
   subject_name?: string;
+  faculty_id?: string;
+  faculty_name?: string;
   authority_or_stage: 'faculty' | 'library' | 'accounts' | 'lab' | 'hod' | 'department' | 'academic' | 'common';
   department?: string;
   rejection_category: RejectionCategoryType;
@@ -707,7 +725,17 @@ export interface RejectionHistoryItem {
   payment_required: boolean;
   payment_amount?: number;
   payment_qr_id?: string;
+  payment_qr?: PaymentQrConfig;
   payment_instructions?: string;
+  payment_target_id?: string;
+  payment_status?: PaymentStatus;
+  payment_submission_id?: string;
+  payment_verified_by?: string;
+  payment_verified_by_name?: string;
+  payment_verified_at?: string;
+  resolved?: boolean;
+  resolved_at?: string;
+  resolved_by?: string;
   rejected_by: string;
   rejected_by_name?: string;
   previous_status: string;
@@ -796,6 +824,8 @@ export interface NoDueRequest {
   attendance_shortage_instructions?: string;
   attendance_shortage_department?: string;
   attendance_shortage_target_id?: string;
+  faculty_stage_state?: FacultyStageState;
+  rejection_payment_obligations?: RejectionHistoryItem[];
 
   // Final Clearance & Hall Ticket
   verification_id?: string;
@@ -948,6 +978,7 @@ export function formatAuditActionLabel(action?: string): string {
     HOD_UPDATE_COMMON_QR: 'HOD Updated Common Payment QR',
     MANAGE_PAYMENT_QR: 'Department Payment Configuration Updated',
     TOGGLE_PAYMENT_QR: 'Department Payment Option Toggled',
+    REMOVE_PAYMENT_QR: 'Payment QR Removed / Reset to Demo Placeholder',
     REASSIGN_REQUEST_TEACHER: 'Teacher Reassigned on Request',
     REASSIGN_SUBJECT_TEACHER: 'Subject Teacher Reassigned',
     FINAL_NO_DUE_CLEARED: 'HOD Final No-Due Clearance Granted',

@@ -163,11 +163,6 @@ export const NewRequest: React.FC = () => {
     [applicableEntries, selectedSubjectKeys]
   );
 
-  const missingApplicableEntries = useMemo(
-    () => applicableEntries.filter((e) => !selectedSubjectKeys.includes(e.subject.id)),
-    [applicableEntries, selectedSubjectKeys]
-  );
-
   const entriesMissingTeacher = useMemo(
     () =>
       selectedEntries.filter((e) => {
@@ -268,19 +263,13 @@ export const NewRequest: React.FC = () => {
       return issues;
     }
     if (selectedEntries.length === 0) {
-      issues.push('Select all applicable subjects for your semester (Step 3).');
-    } else if (missingApplicableEntries.length > 0) {
-      issues.push(
-        `All applicable subjects must be selected. Missing: ${missingApplicableEntries
-          .map((m) => m.subject.name)
-          .join(', ')}.`
-      );
+      issues.push('Select at least one subject for your semester (Step 3).');
     }
 
     const noTeacherSubjects = selectedEntries.filter((e) => e.teachers.length === 0);
     if (noTeacherSubjects.length > 0) {
       issues.push(
-        `No verified teacher is currently assigned in the department for: ${noTeacherSubjects
+        `No verified teacher is currently assigned for: ${noTeacherSubjects
           .map((s) => s.subject.name)
           .join(', ')}.`
       );
@@ -300,9 +289,9 @@ export const NewRequest: React.FC = () => {
   const isStep1Done = Boolean(academicYear);
   const isStep2Done = Boolean(semester && Number(semester) >= 1 && Number(semester) <= 8);
   const isStep3Done =
-    isStep2Done && applicableEntries.length > 0 && missingApplicableEntries.length === 0;
+    isStep2Done && applicableEntries.length > 0 && selectedEntries.length > 0;
   const isStep4Done =
-    isStep3Done && selectedEntries.length > 0 && entriesMissingTeacher.length === 0;
+    isStep3Done && entriesMissingTeacher.length === 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -536,7 +525,7 @@ export const NewRequest: React.FC = () => {
                   Select Subjects ({user.department}{isStep2Done ? ` • Sem ${semester}` : ''})
                 </h2>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  All applicable subjects for your department and selected semester must be selected.
+                  Select one or more subjects for your semester. Only your selected subjects proceed to teacher selection and clearance.
                 </p>
               </div>
 
@@ -655,15 +644,6 @@ export const NewRequest: React.FC = () => {
                     );
                   })}
                 </div>
-
-                {missingApplicableEntries.length > 0 && (
-                  <p className="text-xs text-amber-300 flex items-center gap-1.5">
-                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                    <span>
-                      Select remaining subject(s): {missingApplicableEntries.map((m) => m.subject.name).join(', ')}
-                    </span>
-                  </p>
-                )}
               </>
             )}
           </section>
@@ -679,7 +659,7 @@ export const NewRequest: React.FC = () => {
                   Select Teachers for Each Subject
                 </h2>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Only active, Admin-verified teachers assigned to your department, semester, and respective subject are listed.
+                  Showing all active, Admin-verified teachers assigned to teach each selected subject across all departments.
                 </p>
               </div>
               {selectedEntries.length > 0 && (
@@ -774,6 +754,11 @@ export const NewRequest: React.FC = () => {
                                     {t.designation && (
                                       <span className="text-[11px] text-slate-400">
                                         ({t.designation})
+                                      </span>
+                                    )}
+                                    {t.department && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
+                                        {t.department}
                                       </span>
                                     )}
                                   </label>

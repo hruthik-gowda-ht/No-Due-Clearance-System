@@ -41,6 +41,7 @@ import {
   IndependentTeacherStatus,
   IndependentTeacherRequestSummary,
   StageStatus,
+  FacultyStageState,
   SubjectTeacherSelection,
   EligibleSubjectWithTeachers,
   StudentTeacherOption,
@@ -178,38 +179,68 @@ const SEED_SETTINGS: SystemSetting[] = [
   },
 ];
 
+const DEMO_QR_BANNER = 'TEST QR – NOT VALID FOR PAYMENT';
+
+function createDemoQrPlaceholderSvg(scopeLabel: string): string {
+  const safeLabel = String(scopeLabel || 'DEMO DESK')
+    .replace(/[<>&"']/g, '')
+    .substring(0, 32)
+    .toUpperCase();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="0 0 220 220">
+    <rect width="220" height="220" fill="#ffffff" rx="12" />
+    <rect x="6" y="6" width="208" height="208" fill="none" stroke="#f59e0b" stroke-width="3" stroke-dasharray="6 4" rx="10" />
+    <rect x="20" y="20" width="42" height="42" fill="none" stroke="#0f172a" stroke-width="6" rx="4" />
+    <rect x="33" y="33" width="16" height="16" fill="#0f172a" />
+    <rect x="158" y="20" width="42" height="42" fill="none" stroke="#0f172a" stroke-width="6" rx="4" />
+    <rect x="171" y="33" width="16" height="16" fill="#0f172a" />
+    <rect x="20" y="158" width="42" height="42" fill="none" stroke="#0f172a" stroke-width="6" rx="4" />
+    <rect x="33" y="171" width="16" height="16" fill="#0f172a" />
+    <rect x="14" y="76" width="192" height="68" fill="#fef3c7" stroke="#d97706" stroke-width="2" rx="8" />
+    <text x="110" y="96" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#92400e" text-anchor="middle">DEMO QR PLACEHOLDER</text>
+    <text x="110" y="113" font-family="Arial, sans-serif" font-size="9" font-weight="bold" fill="#b91c1c" text-anchor="middle">${DEMO_QR_BANNER}</text>
+    <text x="110" y="131" font-family="Arial, sans-serif" font-size="8" font-weight="bold" fill="#334155" text-anchor="middle">${safeLabel}</text>
+  </svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 const SEED_PAYMENT_QRS: PaymentQrConfig[] = [
   {
     id: 'qr-lib-01',
     authority: 'library',
-    title: 'Central Library Fine Collection Desk',
-    upi_id: 'citlibrary@vtu.upi',
-    account_details: 'Cauvery Institute of Technology Library Desk',
-    qr_image_url: '',
-    instructions: 'Scan the Admin-configured Library UPI QR code and upload screenshot with UTR number visible.',
+    title: 'Central Library Fine Collection Desk (Demo QR)',
+    upi_id: 'demo-library@test.invalid',
+    account_details: 'DEMO PLACEHOLDER ONLY — NOT A VALID PAYMENT DESTINATION',
+    qr_image_url: createDemoQrPlaceholderSvg('CENTRAL LIBRARY DESK'),
+    instructions: 'DEMO PLACEHOLDER: TEST QR – NOT VALID FOR PAYMENT. Admin must replace with official Central Library QR before collecting dues.',
     is_active: true,
+    is_demo: true,
+    demo_banner: DEMO_QR_BANNER,
     updated_at: new Date().toISOString(),
   },
   {
     id: 'qr-acc-01',
     authority: 'accounts',
-    title: 'Office of Finance & Student Accounts',
-    upi_id: 'citaccounts@vtu.upi',
-    account_details: 'Cauvery Institute of Technology Accounts Desk',
-    qr_image_url: '',
-    instructions: 'Scan the Admin-configured Accounts UPI QR code and upload receipt screenshot showing UTR number.',
+    title: 'Office of Finance & Student Accounts (Demo QR)',
+    upi_id: 'demo-accounts@test.invalid',
+    account_details: 'DEMO PLACEHOLDER ONLY — NOT A VALID PAYMENT DESTINATION',
+    qr_image_url: createDemoQrPlaceholderSvg('CENTRAL ACCOUNTS DESK'),
+    instructions: 'DEMO PLACEHOLDER: TEST QR – NOT VALID FOR PAYMENT. Admin must replace with official Central Accounts QR before collecting dues.',
     is_active: true,
+    is_demo: true,
+    demo_banner: DEMO_QR_BANNER,
     updated_at: new Date().toISOString(),
   },
   {
     id: 'qr-lab-01',
     authority: 'lab',
-    title: 'Department Computing & Hardware Labs Desk',
-    upi_id: 'citlabs@vtu.upi',
-    account_details: 'Cauvery Institute of Technology Laboratory Desk',
-    qr_image_url: '',
-    instructions: 'Scan the Admin-configured Laboratory UPI QR code and upload receipt screenshot with UTR number.',
+    title: 'Department Laboratories Desk (Demo QR)',
+    upi_id: 'demo-lab-general@test.invalid',
+    account_details: 'DEMO PLACEHOLDER ONLY — NOT A VALID PAYMENT DESTINATION',
+    qr_image_url: createDemoQrPlaceholderSvg('GENERAL LAB DESK'),
+    instructions: 'DEMO PLACEHOLDER: TEST QR – NOT VALID FOR PAYMENT. Department HOD or Admin must replace with verified Lab QR.',
     is_active: true,
+    is_demo: true,
+    demo_banner: DEMO_QR_BANNER,
     updated_at: new Date().toISOString(),
   },
 ];
@@ -353,7 +384,9 @@ export function initializeEngine(): void {
   if (!hasKey(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS)) set(STORAGE_KEYS.SUBJECT_CREATION_REQUESTS, []);
   if (!hasKey(STORAGE_KEYS.ACADEMIC_PERIODS)) set(STORAGE_KEYS.ACADEMIC_PERIODS, SEED_ACADEMIC_PERIODS);
   if (!hasKey(STORAGE_KEYS.SETTINGS)) set(STORAGE_KEYS.SETTINGS, SEED_SETTINGS);
-  if (!hasKey(STORAGE_KEYS.PAYMENT_QRS)) set(STORAGE_KEYS.PAYMENT_QRS, SEED_PAYMENT_QRS);
+  if (!hasKey(STORAGE_KEYS.PAYMENT_QRS)) {
+    set(STORAGE_KEYS.PAYMENT_QRS, SEED_PAYMENT_QRS);
+  }
   if (!hasKey(STORAGE_KEYS.ACADEMIC_RECORDS)) set(STORAGE_KEYS.ACADEMIC_RECORDS, SEED_ACADEMIC_RECORDS);
   if (!hasKey(STORAGE_KEYS.CLEARANCE_ITEMS)) set(STORAGE_KEYS.CLEARANCE_ITEMS, SEED_CLEARANCE_ITEMS);
   if (!hasKey(STORAGE_KEYS.CLEARANCE_DECISIONS)) set(STORAGE_KEYS.CLEARANCE_DECISIONS, []);
@@ -372,6 +405,8 @@ initializeEngine();
 
 let requestCounter = 125;
 const activeDecisionLocks = new Set<string>();
+const activeReconcileRequestIds = new Set<string>();
+let isReconcilingAllRequests = false;
 
 function withDecisionLock<T>(lockKey: string, fn: () => T): T {
   if (activeDecisionLocks.has(lockKey)) {
@@ -2232,13 +2267,18 @@ export const Engine = {
     return get<StudentAcademicRecord[]>(STORAGE_KEYS.ACADEMIC_RECORDS, SEED_ACADEMIC_RECORDS);
   },
 
-  getAcademicRecordForStudent(studentId: string, year: string, semester: number): StudentAcademicRecord | undefined {
+  getAcademicRecordForStudent(studentId: string, year: string, semester: number, requestId?: string): StudentAcademicRecord | undefined {
     const record = this.getAcademicRecords().find(
       (r) => r.student_id === studentId && r.academic_year === year && r.semester === semester
     );
     if (!record) return undefined;
 
-    const subjects = this.getSubjectAttendanceForStudent(studentId);
+    const effectiveReqId =
+      requestId ||
+      get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS).find(
+        (r) => r.student_id === studentId && r.academic_year === year && r.semester === semester
+      )?.id;
+    const subjects = this.getSubjectAttendanceForStudent(studentId, effectiveReqId);
     const relevantSubjects = subjects.filter(
       (s) => s.academic_year === year && s.semester === semester
     );
@@ -3871,8 +3911,7 @@ export const Engine = {
       )
       .forEach((s) => ensureSubjectBucket(s));
 
-    // 2. STRICT visibility: Only teachers with an active Admin-controlled StaffSubjectAssignment
-    //    matching exact branch, semester, academic year, and subject are visible to students.
+    // 2. Seed branch-scoped curriculum assignments so department subjects appear even when marked is_catalog = false
     allStaffAssignments.forEach((ssa) => {
       if (
         ssa.is_active === false ||
@@ -3908,6 +3947,30 @@ export const Engine = {
       bucket.teacherMap.set(fac.id, this.sanitizeTeacherForStudent(fac));
     });
 
+    // 3. Cross-department teacher resolution: for each available subject in the student's
+    //    semester catalog, include ALL active, Admin-verified teachers assigned to teach that
+    //    exact subject across ALL departments (never filtering eligible teachers by branch alone).
+    if (subjectMap.size > 0) {
+      allStaffAssignments.forEach((ssa) => {
+        if (
+          ssa.is_active === false ||
+          ssa.semester !== params.semester ||
+          (normalizedParamYear && ssa.academic_year && !this.isAcademicYearMatch(ssa.academic_year, normalizedParamYear))
+        ) {
+          return;
+        }
+        const fac = verifiedActiveFaculty.find((f) => f.id === ssa.faculty_id);
+        if (!fac) return;
+
+        const cleanSsaName = ssa.subject_name.trim().toLowerCase();
+        subjectMap.forEach((bucket, key) => {
+          if (bucket.subject.id === ssa.subject_id || key === cleanSsaName) {
+            bucket.teacherMap.set(fac.id, this.sanitizeTeacherForStudent(fac));
+          }
+        });
+      });
+    }
+
     return Array.from(subjectMap.values())
       .map(({ subject, teacherMap }) => ({
         subject,
@@ -3936,7 +3999,7 @@ export const Engine = {
       throw new Error('Please select a valid Semester (1 to 8) before submitting.');
     }
     if (!Array.isArray(params.subjectAssignments) || params.subjectAssignments.length === 0) {
-      throw new Error('Please select all applicable subjects and assign an eligible teacher for each subject.');
+      throw new Error('Please select at least one subject and assign an eligible teacher for each selected subject.');
     }
 
     const deptKey = params.student.department_id || params.student.department || params.department;
@@ -3954,7 +4017,6 @@ export const Engine = {
     }
 
     const seenPairKeys = new Set<string>();
-    const coveredSubjectKeys = new Set<string>();
     const resolved: {
       subject: Subject;
       faculty: UserProfile;
@@ -3976,7 +4038,6 @@ export const Engine = {
       }
 
       const canonicalKey = matched.subject.name.trim().toLowerCase();
-      coveredSubjectKeys.add(canonicalKey);
 
       if (!item.faculty_id || !item.faculty_id.trim()) {
         throw new Error(`Please select an eligible teacher for subject "${matched.subject.name}".`);
@@ -4000,17 +4061,8 @@ export const Engine = {
         if (!rawFaculty.is_active || rawFaculty.is_verified === false || rawFaculty.verification_status !== 'VERIFIED') {
           throw new Error(`Selected teacher "${rawFaculty.full_name}" for "${matched.subject.name}" is inactive or not Admin-verified.`);
         }
-        const hasCrossBranchAssign = this.hasActiveTeacherAssignmentForDepartment(
-          rawFaculty.id,
-          deptKey,
-          undefined,
-          { academic_year: params.academicYear, semester: params.semester }
-        );
-        if (!hasCrossBranchAssign && !this.isDepartmentMatch(deptKey, rawFaculty.department_id || rawFaculty.department)) {
-          throw new Error(`Selected teacher "${rawFaculty.full_name}" is not authorized for branch ${params.student.department}.`);
-        }
         throw new Error(
-          `Selected teacher "${rawFaculty.full_name}" does not have an active assignment for "${matched.subject.name}" in ${params.student.department} Semester ${params.semester} (${params.academicYear}).`
+          `Selected teacher "${rawFaculty.full_name}" is not actively assigned to teach "${matched.subject.name}" in Semester ${params.semester} (${params.academicYear}).`
         );
       }
 
@@ -4025,16 +4077,6 @@ export const Engine = {
           faculty_name: fullFaculty.full_name,
         },
       });
-    }
-
-    const missingSubjects = applicable
-      .filter((entry) => !coveredSubjectKeys.has(entry.subject.name.trim().toLowerCase()))
-      .map((entry) => entry.subject.name);
-
-    if (missingSubjects.length > 0) {
-      throw new Error(
-        `All applicable subjects for ${params.student.department} Semester ${params.semester} must be selected before submitting. Missing: ${missingSubjects.join(', ')}.`
-      );
     }
 
     return resolved;
@@ -4078,10 +4120,24 @@ export const Engine = {
     return get<SubjectAttendanceRecord[]>(STORAGE_KEYS.SUBJECT_ATTENDANCE, []);
   },
 
-  getSubjectAttendanceForStudent(studentId: string, requestId?: string): SubjectAttendanceRecord[] {
+  getSubjectAttendanceForStudent(
+    studentId: string,
+    requestIdOrYear?: string,
+    semester?: number
+  ): SubjectAttendanceRecord[] {
     const records = this.getSubjectAttendanceRecords();
+    const looksLikeAcademicYear =
+      Boolean(requestIdOrYear) &&
+      (typeof semester === 'number' || /^\d{4}\s*[-–]\s*\d{4}$/.test(String(requestIdOrYear).trim()));
+
     return records.filter((r) => {
-      if (requestId && r.request_id === requestId) return true;
+      if (looksLikeAcademicYear) {
+        if (r.student_id !== studentId) return false;
+        if (requestIdOrYear && !this.isAcademicYearMatch(r.academic_year, requestIdOrYear)) return false;
+        if (typeof semester === 'number' && r.semester !== semester) return false;
+        return true;
+      }
+      if (requestIdOrYear) return r.request_id === requestIdOrYear;
       return r.student_id === studentId;
     });
   },
@@ -4647,16 +4703,44 @@ export const Engine = {
         );
       }
 
+      let paymentDetails: { paymentRequired: boolean; amount?: number; qrId?: string; instructions?: string; departmentName: string } | undefined;
+      let parentReqSnapshot: NoDueRequest | undefined;
+      let parentReqIdx = -1;
+      const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
+
+      if (params.decision === 'REJECT') {
+        resolvedRejCategory = params.rejectionCategory || 'other';
+        resolvedRejExplanation = this.validateRejectionCategoryAndReason(resolvedRejCategory, params.remarks, 'faculty');
+        parentReqIdx = requests.findIndex((r) => r.id === sub.request_id);
+        if (parentReqIdx !== -1) {
+          parentReqSnapshot = { ...requests[parentReqIdx] };
+          paymentDetails = {
+            paymentRequired: false,
+            departmentName: this.resolveDepartmentDisplayName(parentReqSnapshot.department),
+          };
+          if (resolvedRejCategory === 'attendance_shortage') {
+            // Validate & prepare payment metadata BEFORE mutating sub.approval_status or decision history
+            // so failed QR/amount config never leaves subject stuck as REJECTED.
+            const pendingRejId = `rej-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+            paymentDetails = {
+              ...this.attachAttendanceShortagePaymentToRequest(parentReqSnapshot, {
+                subjectRejectionId: pendingRejId,
+              }),
+              rejectionId: pendingRejId,
+            } as any;
+          }
+        }
+      }
+
       if (params.decision === 'APPROVE') {
         sub.approval_status = 'APPROVED';
+        sub.resolution_type = 'TEACHER_APPROVED';
         sub.approved_by = params.facultyId;
         sub.approved_by_name = caller.full_name;
         sub.approved_at = new Date().toISOString();
         sub.approval_remarks = params.remarks || 'Attendance reviewed and approved by subject faculty.';
         sub.is_locked = true; // Lock against unauthorized edits
       } else if (params.decision === 'REJECT') {
-        resolvedRejCategory = params.rejectionCategory || 'other';
-        resolvedRejExplanation = this.validateRejectionCategoryAndReason(resolvedRejCategory, params.remarks);
         sub.approval_status = 'REJECTED';
         sub.rejection_remarks = resolvedRejExplanation;
         sub.is_locked = false;
@@ -4694,43 +4778,68 @@ export const Engine = {
       decisions.push(decisionRecord);
       set(STORAGE_KEYS.TEACHER_APPROVAL_DECISIONS, decisions);
 
-      // If REJECTED with structured reason, record rejection history & apply attendance shortage payment workflow if selected
-      if (params.decision === 'REJECT' && resolvedRejCategory) {
-        const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
-        const reqIdx = requests.findIndex((r) => r.id === sub.request_id);
-        if (reqIdx !== -1) {
-          const req = requests[reqIdx];
-          let paymentDetails: { paymentRequired: boolean; amount?: number; qrId?: string; instructions?: string; departmentName: string } = {
-            paymentRequired: false,
-            departmentName: this.resolveDepartmentDisplayName(req.department),
-          };
-          if (resolvedRejCategory === 'attendance_shortage') {
-            paymentDetails = this.attachAttendanceShortagePaymentToRequest(req);
-            requests[reqIdx] = req;
-            set(STORAGE_KEYS.REQUESTS, requests);
-          }
+      // If REJECTED with structured reason, record rejection history & sync per-rejection payment obligations
+      if (params.decision === 'REJECT' && resolvedRejCategory && parentReqIdx !== -1 && parentReqSnapshot) {
+        const resolvedPayDetails: any = paymentDetails || {
+          paymentRequired: false,
+          departmentName: this.resolveDepartmentDisplayName(parentReqSnapshot.department),
+        };
+        const rejections = this.getRejections();
+        const existingActiveUnresolved = resolvedPayDetails.paymentRequired
+          ? rejections.find(
+            (r) =>
+              r.request_id === parentReqSnapshot!.id &&
+              r.subject_record_id === sub.id &&
+              r.payment_required &&
+              !r.resolved
+          )
+          : undefined;
+        if (existingActiveUnresolved) {
+          throw new Error(
+            `Duplicate Obligation Blocked: An active payment obligation (${existingActiveUnresolved.payment_target_id || existingActiveUnresolved.id}) already exists for "${sub.subject_name}".`
+          );
+        }
 
-          const rejections = this.getRejections();
-          rejections.unshift({
-            id: `rej-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-            request_id: req.id,
-            subject_record_id: sub.id,
-            subject_name: sub.subject_name,
-            authority_or_stage: 'faculty',
-            department: paymentDetails.departmentName,
-            rejection_category: resolvedRejCategory,
-            explanation: `[${sub.subject_name}] ${resolvedRejExplanation}`,
-            payment_required: paymentDetails.paymentRequired,
-            payment_amount: paymentDetails.amount,
-            payment_qr_id: paymentDetails.qrId,
-            payment_instructions: paymentDetails.instructions,
-            rejected_by: params.facultyId,
-            rejected_by_name: caller.full_name,
-            previous_status: String(prevApprovalStatus || 'AWAITING_APPROVAL'),
-            resulting_status: 'REJECTED',
-            created_at: new Date().toISOString(),
-          });
-          set(STORAGE_KEYS.REJECTIONS, rejections);
+        const rejId =
+          resolvedPayDetails.rejectionId ||
+          `rej-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+        const paymentTargetId = resolvedPayDetails.paymentRequired ? `rej-pay-${rejId}` : undefined;
+        rejections.unshift({
+          id: rejId,
+          request_id: parentReqSnapshot.id,
+          subject_record_id: sub.id,
+          subject_name: sub.subject_name,
+          faculty_id: params.facultyId,
+          faculty_name: caller.full_name,
+          authority_or_stage: 'faculty',
+          department: resolvedPayDetails.departmentName,
+          rejection_category: resolvedRejCategory,
+          explanation: `[${sub.subject_name}] ${resolvedRejExplanation}`,
+          payment_required: resolvedPayDetails.paymentRequired,
+          payment_amount: resolvedPayDetails.amount,
+          payment_qr_id: resolvedPayDetails.qrId,
+          payment_instructions: resolvedPayDetails.instructions,
+          payment_target_id: paymentTargetId,
+          payment_status: resolvedPayDetails.paymentRequired ? 'PENDING_PAYMENT' : 'NOT_REQUIRED',
+          resolved: false,
+          rejected_by: params.facultyId,
+          rejected_by_name: caller.full_name,
+          previous_status: String(prevApprovalStatus || 'AWAITING_APPROVAL'),
+          resulting_status: 'REJECTED',
+          created_at: new Date().toISOString(),
+        });
+        set(STORAGE_KEYS.REJECTIONS, rejections);
+
+        if (resolvedPayDetails.paymentRequired) {
+          requests[parentReqIdx] = {
+            ...parentReqSnapshot,
+            attendance_shortage_qr_id: resolvedPayDetails.qrId,
+            attendance_shortage_amount: resolvedPayDetails.amount,
+            attendance_shortage_instructions: resolvedPayDetails.instructions,
+            attendance_shortage_department: resolvedPayDetails.departmentName,
+          };
+          this.deriveRejectionPaymentAggregates(requests[parentReqIdx], rejections);
+          set(STORAGE_KEYS.REQUESTS, requests);
         }
       }
 
@@ -4808,54 +4917,47 @@ export const Engine = {
         'subject_attendance_records',
         sub.id,
         { previous_status: prevApprovalStatus },
-        { decision: params.decision, subject: sub.subject_name, remarks: params.remarks }
+        {
+          decision: params.decision,
+          subject: sub.subject_name,
+          rejection_category: resolvedRejCategory,
+          remarks: resolvedRejExplanation || params.remarks,
+        },
+        {
+          userName: caller.full_name,
+          userIdentifier: caller.staff_id || caller.email,
+          department: parentReqSnapshot?.department || caller.department,
+          summary: `${caller.full_name} marked ${sub.subject_name} as ${params.decision}${resolvedRejCategory ? ` (${resolvedRejCategory})` : ''}`,
+        }
       );
 
       // Notifications
+      const rejReasonLabel = resolvedRejCategory
+        ? resolvedRejCategory === 'attendance_shortage'
+          ? 'Attendance Shortage'
+          : resolvedRejCategory === 'no_assignment'
+            ? 'No Assignment'
+            : 'Other'
+        : undefined;
       this.createNotification(
         sub.student_id,
         `Subject Attendance ${params.decision === 'APPROVE' ? 'Approved' : params.decision === 'REJECT' ? 'Rejected' : 'Correction Requested'}`,
-        `${caller.full_name} (${sub.subject_name}): ${params.remarks || (params.decision === 'APPROVE' ? 'Attendance approved.' : 'Action required.')}`,
+        `${caller.full_name} (${sub.subject_name}): ${params.decision === 'REJECT'
+          ? `${rejReasonLabel ? `[${rejReasonLabel}] ` : ''}${resolvedRejExplanation || 'Action required.'}`
+          : params.remarks || (params.decision === 'APPROVE' ? 'Attendance approved.' : 'Action required.')
+        }`,
         params.decision === 'APPROVE' ? 'success' : 'action_required',
         '/student'
       );
 
       // Recalculate overall attendance and update standing
-      const updatedAcad = this.recalculateOverallAttendance(sub.student_id, sub.academic_year, sub.semester, sub.request_id);
+      this.recalculateOverallAttendance(sub.student_id, sub.academic_year, sub.semester, sub.request_id);
 
-      // Automatic Completion & Parallel Department Routing Trigger:
-      // ONLY when this APPROVE completes ALL required subject approvals AND attendance eligibility is satisfied.
+      // Centralized workflow reconciliation & progression (handles Stage 1 -> Stage 2 -> Stage 3 transitions reliably)
       if (params.decision === 'APPROVE') {
-        const latestReq = this.getRequestById(sub.request_id);
-        if (latestReq && String(latestReq.faculty_status || 'PENDING').toUpperCase() === 'PENDING') {
-          const latestSubs = this.getSubjectAttendanceForStudent(latestReq.student_id, latestReq.id);
-          const allSubsApproved =
-            latestSubs.length > 0 &&
-            latestSubs.every(
-              (s) =>
-                s.approval_status === 'APPROVED' &&
-                s.status === 'ENTERED' &&
-                s.attendance_percentage !== null
-            );
-
-          if (allSubsApproved && updatedAcad.attendance_status === 'ENTERED' && updatedAcad.attendance_percentage !== null) {
-            const minThreshold = this.getAttendanceThreshold();
-            const condonationAllowed = this.getCondonationRule();
-            const hasConfirmedShortagePayment = latestReq.attendance_shortage_payment_status === 'CONFIRMED';
-            const isAttendanceEligible =
-              updatedAcad.attendance_percentage >= minThreshold ||
-              (condonationAllowed && hasConfirmedShortagePayment);
-
-            if (isAttendanceEligible) {
-              this._finalizeAcademicVerificationAndRoute(
-                latestReq.id,
-                params.facultyId,
-                `All ${latestSubs.length} required subject teachers approved. Automatically routed to Central Library, Central Accounts, and Department Lab.`,
-                true
-              );
-            }
-          }
-        }
+        this.evaluateAndFinalizeFacultyStageIfReady(sub.request_id, params.facultyId);
+      } else {
+        this.reconcileAndProgressWorkflow(sub.request_id, params.facultyId);
       }
 
       return { subjectRecord: sub, request: this.getRequestById(sub.request_id)! };
@@ -5252,9 +5354,205 @@ export const Engine = {
     return updated;
   },
 
-  // Payment QRs & Department Payment Configuration (No Hardcoded QR URLs or Fixed Amounts)
+  // Payment QRs, Demo Placeholders & Strict Role/Department Permission Enforcement
+  isDemoPaymentQr(qr?: Partial<PaymentQrConfig> | null): boolean {
+    if (!qr) return false;
+    if (qr.is_demo === true) return true;
+    return Boolean(qr.upi_id && qr.upi_id.trim().toLowerCase().endsWith('@test.invalid'));
+  },
+
+  buildDemoPaymentQr(params: {
+    id?: string;
+    authority: AuthorityType;
+    departmentId?: string;
+    departmentName?: string;
+    departmentCode?: string;
+  }): PaymentQrConfig {
+    const auth = params.authority;
+    const deptName = params.departmentName || this.resolveDepartmentDisplayName(params.departmentId);
+    const deptCode = (params.departmentCode || deptName.substring(0, 4)).toLowerCase().replace(/[^a-z0-9]/g, '') || 'dept';
+    const nowIso = new Date().toISOString();
+
+    if (auth === 'accounts') {
+      return {
+        id: params.id || 'qr-acc-01',
+        authority: 'accounts',
+        title: 'Office of Finance & Student Accounts (Demo QR)',
+        upi_id: 'demo-accounts@test.invalid',
+        account_details: 'DEMO PLACEHOLDER ONLY — NOT A VALID PAYMENT DESTINATION',
+        qr_image_url: createDemoQrPlaceholderSvg('CENTRAL ACCOUNTS DESK'),
+        instructions: 'DEMO PLACEHOLDER: TEST QR – NOT VALID FOR PAYMENT. Admin must replace with official Central Accounts QR before collecting dues.',
+        is_active: true,
+        is_demo: true,
+        demo_banner: DEMO_QR_BANNER,
+        updated_at: nowIso,
+      };
+    }
+    if (auth === 'library') {
+      return {
+        id: params.id || 'qr-lib-01',
+        authority: 'library',
+        title: 'Central Library Fine Collection Desk (Demo QR)',
+        upi_id: 'demo-library@test.invalid',
+        account_details: 'DEMO PLACEHOLDER ONLY — NOT A VALID PAYMENT DESTINATION',
+        qr_image_url: createDemoQrPlaceholderSvg('CENTRAL LIBRARY DESK'),
+        instructions: 'DEMO PLACEHOLDER: TEST QR – NOT VALID FOR PAYMENT. Admin must replace with official Central Library QR before collecting dues.',
+        is_active: true,
+        is_demo: true,
+        demo_banner: DEMO_QR_BANNER,
+        updated_at: nowIso,
+      };
+    }
+    if (auth === 'lab') {
+      const hasDept = Boolean(params.departmentId);
+      return {
+        id: params.id || (hasDept ? `qr-demo-lab-${params.departmentId}` : 'qr-lab-01'),
+        authority: 'lab',
+        department_id: params.departmentId,
+        department_name: hasDept ? deptName : undefined,
+        title: hasDept ? `${deptName} Lab Desk (Demo QR)` : 'Department Laboratories Desk (Demo QR)',
+        upi_id: hasDept ? `demo-lab-${deptCode}@test.invalid` : 'demo-lab-general@test.invalid',
+        account_details: 'DEMO PLACEHOLDER ONLY — NOT A VALID PAYMENT DESTINATION',
+        qr_image_url: createDemoQrPlaceholderSvg(hasDept ? `${deptCode} LAB DESK` : 'GENERAL LAB DESK'),
+        instructions: `DEMO PLACEHOLDER: TEST QR – NOT VALID FOR PAYMENT. ${hasDept ? `${deptName} HOD or Admin` : 'Admin'} must replace with verified Lab QR.`,
+        is_active: true,
+        is_demo: true,
+        demo_banner: DEMO_QR_BANNER,
+        updated_at: nowIso,
+      };
+    }
+
+    return {
+      id: params.id || `qr-demo-dept-${params.departmentId || deptCode}`,
+      authority: 'department',
+      department_id: params.departmentId,
+      department_name: deptName,
+      title: `${deptName} Department Payment (Demo QR)`,
+      upi_id: `demo-dept-${deptCode}@test.invalid`,
+      account_details: 'DEMO PLACEHOLDER ONLY — NOT A VALID PAYMENT DESTINATION',
+      qr_image_url: createDemoQrPlaceholderSvg(`${deptCode} DEPARTMENT`),
+      instructions: `DEMO PLACEHOLDER: TEST QR – NOT VALID FOR PAYMENT. ${deptName} HOD or Admin must configure amount & actual QR.`,
+      is_active: true,
+      is_demo: true,
+      demo_banner: DEMO_QR_BANNER,
+      updated_at: nowIso,
+    };
+  },
+
+  ensureDemoQrPlaceholders(): PaymentQrConfig[] {
+    const qrs = get<PaymentQrConfig[]>(STORAGE_KEYS.PAYMENT_QRS, SEED_PAYMENT_QRS);
+    const depts = this.getDepartments();
+    let changed = false;
+
+    const hasScope = (auth: AuthorityType, deptId?: string) =>
+      qrs.some((q) => {
+        if (q.authority !== auth) return false;
+        if (!deptId) return !q.department_id;
+        return Boolean(q.department_id && this.isDepartmentMatch(q.department_id, deptId));
+      });
+
+    if (!hasScope('library')) {
+      qrs.push(this.buildDemoPaymentQr({ id: 'qr-lib-01', authority: 'library' }));
+      changed = true;
+    }
+    if (!hasScope('accounts')) {
+      qrs.push(this.buildDemoPaymentQr({ id: 'qr-acc-01', authority: 'accounts' }));
+      changed = true;
+    }
+
+    depts.forEach((d) => {
+      if (!hasScope('department', d.id)) {
+        qrs.push(
+          this.buildDemoPaymentQr({
+            authority: 'department',
+            departmentId: d.id,
+            departmentName: d.name,
+            departmentCode: d.code,
+          })
+        );
+        changed = true;
+      }
+      if (!hasScope('lab', d.id)) {
+        qrs.push(
+          this.buildDemoPaymentQr({
+            authority: 'lab',
+            departmentId: d.id,
+            departmentName: d.name,
+            departmentCode: d.code,
+          })
+        );
+        changed = true;
+      }
+    });
+
+    if (changed) {
+      set(STORAGE_KEYS.PAYMENT_QRS, qrs);
+    }
+    return qrs;
+  },
+
+  assertCanManagePaymentQr(
+    actorId: string | undefined,
+    scope: { authority: AuthorityType; department_id?: string; department_name?: string }
+  ): UserProfile {
+    if (!actorId || !actorId.trim()) {
+      throw new Error('Access Denied: Valid authenticated user identity is required to modify payment QR records.');
+    }
+    const actor = this.getProfileById(actorId);
+    if (
+      !actor ||
+      !actor.is_active ||
+      actor.is_verified === false ||
+      (actor.verification_status && actor.verification_status !== 'VERIFIED')
+    ) {
+      throw new Error('Access Denied: Only active, verified Admin or authorized Department HOD accounts may manage QR codes.');
+    }
+
+    const auth = scope.authority;
+    if (auth === 'common') {
+      if (actor.role !== 'hod') {
+        throw new Error('Access Denied: Only an active, verified Head of Department may manage the common institutional QR code.');
+      }
+      return actor;
+    }
+
+    if (auth === 'accounts' || auth === 'library') {
+      if (actor.role !== 'admin') {
+        throw new Error(
+          `Access Denied: Only System Administrators can upload, replace, or remove the Central ${auth === 'accounts' ? 'Accounts' : 'Library'} QR code. ${auth === 'accounts' ? 'Accounts' : 'Library'} staff have view-only access.`
+        );
+      }
+      return actor;
+    }
+
+    if (auth === 'department' || auth === 'academic' || auth === 'lab') {
+      if (actor.role === 'admin') {
+        return actor;
+      }
+      if (actor.role === 'hod') {
+        const targetDept = scope.department_id || scope.department_name;
+        if (!targetDept) {
+          throw new Error(
+            `Access Denied: Department scope is required for HOD management of ${auth === 'lab' ? 'Department Lab' : 'Department'} QR codes.`
+          );
+        }
+        if (!this.isDepartmentMatch(actor.department_id || actor.department, targetDept)) {
+          throw new Error(
+            `Access Denied: HOD of "${actor.department}" cannot upload, replace, or remove QR codes belonging to another department ("${scope.department_name || targetDept}").`
+          );
+        }
+        return actor;
+      }
+      throw new Error(
+        `Access Denied: Only Admin or the respective department Head of Department may manage ${auth === 'lab' ? 'Department Lab' : 'Department'} QR codes.`
+      );
+    }
+
+    throw new Error('Access Denied: Unsupported payment QR scope.');
+  },
+
   getPaymentQrs(): PaymentQrConfig[] {
-    return get<PaymentQrConfig[]>(STORAGE_KEYS.PAYMENT_QRS, SEED_PAYMENT_QRS);
+    return this.ensureDemoQrPlaceholders();
   },
 
   getActiveQrForAuthority(
@@ -5292,22 +5590,30 @@ export const Engine = {
     );
   },
 
-  attachAttendanceShortagePaymentToRequest(req: NoDueRequest): {
+  attachAttendanceShortagePaymentToRequest(
+    req: NoDueRequest,
+    options?: { subjectRejectionId?: string }
+  ): {
     paymentRequired: boolean;
-    amount: number;
+    amount?: number;
     qrId: string;
     instructions: string;
     departmentName: string;
+    targetId?: string;
   } {
     const deptName = this.resolveDepartmentDisplayName(req.department);
     const deptQr = this.getActiveQrForDepartment(req.department);
     const commonQr = this.getCommonPaymentQr();
     const hasActiveCommonQr = Boolean(commonQr && commonQr.is_active && commonQr.qr_image_url?.trim());
-    const configuredAmount = deptQr ? (deptQr.payment_amount ?? deptQr.default_amount ?? 0) : 0;
+    const rawConfiguredAmt = deptQr ? (deptQr.payment_amount ?? deptQr.default_amount) : undefined;
+    const configuredAmount =
+      typeof rawConfiguredAmt === 'number' && Number.isFinite(rawConfiguredAmt) && rawConfiguredAmt > 0
+        ? rawConfiguredAmt
+        : undefined;
 
     if (!deptQr || !deptQr.is_active) {
       throw new Error(
-        `Department payment option for "${deptName}" is disabled or not configured by Admin. Configure and enable the department payment amount in Admin → Payment QRs.`
+        `Department payment option for "${deptName}" is disabled or not configured by Admin. Enable the department payment QR in Admin → Payment QRs.`
       );
     }
     const resolvedImage =
@@ -5317,30 +5623,684 @@ export const Engine = {
         `Payment QR code has not been configured yet for "${deptName}". Upload a common QR in HOD Dashboard or department QR in Admin.`
       );
     }
-    if (!configuredAmount || configuredAmount <= 0) {
-      throw new Error(
-        `No positive payment amount has been configured by Admin for "${deptName}". Please set the department payment amount in Admin → Payment QRs.`
-      );
-    }
+
+    const resolvedQrId = hasActiveCommonQr ? commonQr!.id : deptQr.id;
+    const resolvedInstructions =
+      (hasActiveCommonQr ? commonQr!.instructions : deptQr.instructions) ||
+      (configuredAmount
+        ? `Scan the active institutional UPI QR code, pay ₹${configuredAmount} for ${deptName}, and upload the payment screenshot with UTR number.`
+        : `Scan the active institutional UPI QR code for ${deptName} and upload the payment screenshot with UTR number.`);
 
     req.attendance_shortage_payment_required = true;
     req.attendance_shortage_payment_status = 'PENDING_PAYMENT';
     req.attendance_shortage_amount = configuredAmount;
-    req.attendance_shortage_qr_id = hasActiveCommonQr ? commonQr!.id : deptQr.id;
-    req.attendance_shortage_instructions =
-      (hasActiveCommonQr ? commonQr!.instructions : deptQr.instructions) ||
-      `Scan the active institutional UPI QR code, pay ₹${configuredAmount} for ${deptName}, and upload the payment screenshot with UTR number.`;
+    req.attendance_shortage_qr_id = resolvedQrId;
+    req.attendance_shortage_instructions = resolvedInstructions;
     req.attendance_shortage_department = deptName;
-    req.attendance_shortage_target_id = req.attendance_shortage_target_id || `dept-shortage-${req.id}`;
+    const resolvedTargetId = options?.subjectRejectionId
+      ? `rej-pay-${options.subjectRejectionId}`
+      : req.attendance_shortage_target_id || `dept-shortage-${req.id}`;
+    if (!options?.subjectRejectionId) {
+      req.attendance_shortage_target_id = resolvedTargetId;
+    }
     req.updated_at = new Date().toISOString();
 
     return {
       paymentRequired: true,
       amount: configuredAmount,
-      qrId: req.attendance_shortage_qr_id,
-      instructions: req.attendance_shortage_instructions,
+      qrId: resolvedQrId,
+      instructions: resolvedInstructions,
       departmentName: deptName,
+      targetId: resolvedTargetId,
     };
+  },
+
+  deriveRejectionPaymentAggregates(
+    req: NoDueRequest,
+    allRejections?: RejectionHistoryItem[]
+  ): FacultyStageState {
+    const reqRejs = (allRejections || this.getRejections()).filter(
+      (r) => r.request_id === req.id && r.authority_or_stage === 'faculty'
+    );
+    const obligations = reqRejs.filter((r) => r.payment_required);
+    const subjectObligations = obligations.filter((r) => Boolean(r.subject_record_id));
+
+    if (subjectObligations.length > 0) {
+      const unresolved = subjectObligations.filter(
+        (r) => !r.resolved && String(r.payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED'
+      );
+      req.attendance_shortage_payment_required = true;
+
+      if (unresolved.length === 0) {
+        req.attendance_shortage_payment_status = 'CONFIRMED';
+      } else if (
+        unresolved.some((r) =>
+          ['PENDING_PAYMENT', 'PAYMENT_REQUIRED', 'AWAITING_PAYMENT', 'REQUIRED'].includes(
+            String(r.payment_status || 'PENDING_PAYMENT').toUpperCase()
+          )
+        )
+      ) {
+        req.attendance_shortage_payment_status = 'PENDING_PAYMENT';
+      } else if (unresolved.some((r) => String(r.payment_status || '').toUpperCase() === 'REJECTED')) {
+        req.attendance_shortage_payment_status = 'REJECTED';
+      } else {
+        req.attendance_shortage_payment_status = 'PENDING_REVIEW';
+      }
+
+      req.attendance_shortage_target_id =
+        unresolved.length === 1
+          ? unresolved[0].payment_target_id || `rej-pay-${unresolved[0].id}`
+          : subjectObligations.length === 1
+            ? subjectObligations[0].payment_target_id || `rej-pay-${subjectObligations[0].id}`
+            : undefined;
+    }
+
+    let stageState: FacultyStageState = 'PENDING';
+    if (String(req.faculty_status || 'PENDING').toUpperCase() === 'APPROVED') {
+      stageState = 'COMPLETED';
+    } else if (subjectObligations.length > 0) {
+      const unresolved = subjectObligations.filter(
+        (r) => !r.resolved && String(r.payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED'
+      );
+      if (
+        unresolved.some((r) =>
+          ['PENDING_PAYMENT', 'PAYMENT_REQUIRED', 'AWAITING_PAYMENT', 'REQUIRED', 'REJECTED'].includes(
+            String(r.payment_status || 'PENDING_PAYMENT').toUpperCase()
+          )
+        )
+      ) {
+        stageState = 'PENDING_PAYMENT';
+      } else if (unresolved.some((r) => String(r.payment_status || '').toUpperCase() === 'PENDING_REVIEW')) {
+        stageState = 'PAYMENT_VERIFICATION_PENDING';
+      } else {
+        stageState = 'PENDING';
+      }
+    } else if (req.attendance_shortage_payment_required) {
+      const aggPay = String(req.attendance_shortage_payment_status || 'PENDING_PAYMENT').toUpperCase();
+      if (['PENDING_PAYMENT', 'PAYMENT_REQUIRED', 'AWAITING_PAYMENT', 'REQUIRED', 'REJECTED'].includes(aggPay)) {
+        stageState = 'PENDING_PAYMENT';
+      } else if (aggPay === 'PENDING_REVIEW') {
+        stageState = 'PAYMENT_VERIFICATION_PENDING';
+      }
+    }
+
+    req.faculty_stage_state = stageState;
+    return stageState;
+  },
+
+  syncRequestShortageAndStatusInStore(requestId: string): NoDueRequest | undefined {
+    const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
+    const reqIdx = requests.findIndex((r) => r.id === requestId);
+    if (reqIdx === -1) return undefined;
+    const req = requests[reqIdx];
+    const rejections = this.getRejections();
+    const items = this.getClearanceItems();
+    this.deriveRejectionPaymentAggregates(req, rejections);
+    req.status = this.syncOverallRequestStatus(req, items, rejections);
+    req.updated_at = new Date().toISOString();
+    requests[reqIdx] = req;
+    set(STORAGE_KEYS.REQUESTS, requests);
+    return this.getRequestById(requestId);
+  },
+
+  reconcileAllWorkflows(): void {
+    if (isReconcilingAllRequests) return;
+    isReconcilingAllRequests = true;
+    try {
+      const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
+      for (const req of requests) {
+        if (!req?.id) continue;
+        // Skip only fully settled CLEARED requests that already have verification_id
+        if (
+          req.status === 'CLEARED' &&
+          req.hod_status === 'APPROVED' &&
+          req.verification_id &&
+          req.hall_ticket_eligibility === 'ELIGIBLE'
+        ) {
+          continue;
+        }
+        try {
+          this.reconcileAndProgressWorkflow(req.id);
+        } catch {
+          // Never crash list queries if an individual legacy fixture cannot be transitioned
+        }
+      }
+    } finally {
+      isReconcilingAllRequests = false;
+    }
+  },
+
+  reconcileAndProgressWorkflow(
+    requestId: string,
+    triggeredByActorId?: string
+  ): NoDueRequest | undefined {
+    if (!requestId || activeReconcileRequestIds.has(requestId)) {
+      const rawReqs = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
+      return rawReqs.find((r) => r.id === requestId);
+    }
+
+    activeReconcileRequestIds.add(requestId);
+    try {
+      const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
+      const reqIdx = requests.findIndex((r) => r.id === requestId);
+      if (reqIdx === -1) return undefined;
+
+      const req = { ...requests[reqIdx] };
+      const subjectRecords = this.getSubjectAttendanceRecords();
+      const rejections = this.getRejections();
+      const payments = this.getPayments();
+      const items = this.getClearanceItems();
+      const profiles = this.getProfiles();
+      const departments = this.getDepartments();
+      const reqAssignments = this.getRequestFacultyAssignments();
+      const reviewTasks = this.getFacultyReviewTasks();
+      const nowIso = new Date().toISOString();
+
+      let reqMutated = false;
+      let subsMutated = false;
+      let rejsMutated = false;
+      let itemsMutated = false;
+      let assignsMutated = false;
+      let tasksMutated = false;
+      let facultyJustCompleted = false;
+      let hodJustUnlocked = false;
+      const createdAuthorities: ('library' | 'accounts' | 'lab')[] = [];
+
+      const reqPayments = payments.filter((p) => p.request_id === req.id);
+
+      // 1. Ensure any CONFIRMED subject payment submission resolves its rejection & subject record cleanly
+      reqPayments
+        .filter((p) => p.verification_status === 'CONFIRMED')
+        .forEach((p) => {
+          const rejIdx = rejections.findIndex(
+            (r) =>
+              r.request_id === req.id &&
+              ((p.rejection_id && r.id === p.rejection_id) ||
+                (r.payment_target_id && r.payment_target_id === p.clearance_item_id))
+          );
+          if (rejIdx !== -1) {
+            const r = rejections[rejIdx];
+            if (!r.resolved || String(r.payment_status || '').toUpperCase() !== 'CONFIRMED') {
+              rejections[rejIdx] = {
+                ...r,
+                payment_status: 'CONFIRMED',
+                payment_submission_id: r.payment_submission_id || p.id,
+                payment_verified_by: r.payment_verified_by || p.verified_by,
+                payment_verified_by_name: r.payment_verified_by_name || p.verified_by_name,
+                payment_verified_at: r.payment_verified_at || p.verified_at || nowIso,
+                resolved: true,
+                resolved_at: r.resolved_at || p.verified_at || nowIso,
+                resolved_by: r.resolved_by || p.verified_by,
+                resulting_status: 'RESOLVED_BY_PAYMENT',
+              };
+              rejsMutated = true;
+            }
+            const subTargetId = p.subject_record_id || r.subject_record_id;
+            if (subTargetId) {
+              const sIdx = subjectRecords.findIndex(
+                (s) => s.request_id === req.id && s.id === subTargetId
+              );
+              if (sIdx !== -1 && subjectRecords[sIdx].approval_status !== 'APPROVED') {
+                subjectRecords[sIdx] = {
+                  ...subjectRecords[sIdx],
+                  approval_status: 'APPROVED',
+                  resolution_type: 'PAYMENT_VERIFIED',
+                  resolved_by_payment_id: p.id,
+                  rejection_id: r.id,
+                  approved_by: subjectRecords[sIdx].faculty_id || p.verified_by,
+                  approved_by_name: subjectRecords[sIdx].faculty_name || p.verified_by_name,
+                  approved_at: p.verified_at || nowIso,
+                  is_locked: true,
+                  updated_at: nowIso,
+                };
+                subsMutated = true;
+              }
+            }
+          }
+        });
+
+      const reqSubs = subjectRecords.filter((s) => s.request_id === req.id);
+      const reqRejs = rejections.filter((r) => r.request_id === req.id);
+
+      // 2. Sync lock, status, tasks, and assignments for any already-APPROVED subject records
+      reqSubs.forEach((sub, idx) => {
+        if (sub.approval_status === 'APPROVED') {
+          let changedSub = false;
+          const patched = { ...sub };
+          if (!patched.is_locked) {
+            patched.is_locked = true;
+            changedSub = true;
+          }
+          if (patched.status !== 'ENTERED' && typeof patched.attendance_percentage === 'number') {
+            patched.status = 'ENTERED';
+            changedSub = true;
+          }
+          if (!patched.resolution_type) {
+            patched.resolution_type = patched.resolved_by_payment_id ? 'PAYMENT_VERIFIED' : 'TEACHER_APPROVED';
+            changedSub = true;
+          }
+          if (changedSub) {
+            const globalIdx = subjectRecords.findIndex((x) => x.id === sub.id);
+            if (globalIdx !== -1) subjectRecords[globalIdx] = patched;
+            reqSubs[idx] = patched;
+            subsMutated = true;
+          }
+
+          reviewTasks.forEach((t) => {
+            if (
+              t.request_id === req.id &&
+              t.faculty_id === sub.faculty_id &&
+              t.task_type === 'subject_attendance' &&
+              (!t.subject_name || t.subject_name.toLowerCase() === sub.subject_name.toLowerCase()) &&
+              t.status !== 'COMPLETED'
+            ) {
+              t.status = 'COMPLETED';
+              t.completed_at = t.completed_at || sub.approved_at || nowIso;
+              tasksMutated = true;
+            }
+          });
+        }
+      });
+
+      const subTeacherIds = Array.from(new Set(reqSubs.map((s) => s.faculty_id).filter(Boolean)));
+      subTeacherIds.forEach((fid) => {
+        const tSubs = reqSubs.filter((s) => s.faculty_id === fid);
+        const allTeacherDone = tSubs.length > 0 && tSubs.every((s) => s.approval_status === 'APPROVED');
+        if (allTeacherDone) {
+          reqAssignments.forEach((a) => {
+            if (
+              a.request_id === req.id &&
+              a.faculty_id === fid &&
+              a.role === 'subject_attendance' &&
+              a.status !== 'APPROVED'
+            ) {
+              a.status = 'APPROVED';
+              a.updated_at = nowIso;
+              assignsMutated = true;
+            }
+          });
+        }
+      });
+
+      // 3. Evaluate Stage 1 completion -> Auto-complete Faculty & create Library, Accounts, Lab in parallel
+      const hasSubjects = reqSubs.length > 0;
+      const allSubsApproved =
+        hasSubjects &&
+        reqSubs.every(
+          (s) =>
+            s.approval_status === 'APPROVED' &&
+            (s.status === 'ENTERED' || typeof s.attendance_percentage === 'number')
+        );
+
+      const unresolvedPayObligations = reqRejs.filter(
+        (r) =>
+          r.authority_or_stage === 'faculty' &&
+          r.payment_required &&
+          !r.resolved &&
+          String(r.payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED' &&
+          (Boolean(r.subject_record_id) ||
+            String(req.attendance_shortage_payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED')
+      );
+
+      const upperFacStatus = String(req.faculty_status || 'PENDING').toUpperCase();
+      const facultyStageReadyToComplete =
+        upperFacStatus === 'APPROVED' ||
+        (allSubsApproved && unresolvedPayObligations.length === 0);
+
+      let resolvedActorId = triggeredByActorId;
+      if (!resolvedActorId || !profiles.some((p) => p.id === resolvedActorId)) {
+        resolvedActorId =
+          reqSubs.find((s) => s.approved_by)?.approved_by ||
+          reqSubs[0]?.faculty_id ||
+          req.assigned_faculty_id ||
+          profiles.find(
+            (p) =>
+              p.role === 'hod' &&
+              p.is_active &&
+              this.isDepartmentMatch(p.department_id || p.department, req.department)
+          )?.id ||
+          profiles.find((p) => p.role === 'admin' && p.is_active)?.id ||
+          'system-workflow';
+      }
+
+      if (facultyStageReadyToComplete) {
+        if (upperFacStatus !== 'APPROVED') {
+          req.faculty_status = 'APPROVED';
+          req.faculty_stage_state = 'COMPLETED';
+          req.faculty_reviewed_at = req.faculty_reviewed_at || nowIso;
+          req.faculty_auto_routed = true;
+          req.faculty_review_started_at = req.faculty_review_started_at || nowIso;
+          req.faculty_review_started_by = req.faculty_review_started_by || resolvedActorId;
+          req.faculty_remarks =
+            req.faculty_remarks ||
+            `All ${reqSubs.length} required subject teachers completed approval. Automatically routed to Central Library, Central Accounts, and Department Lab.`;
+          reqMutated = true;
+          facultyJustCompleted = true;
+        } else if (req.faculty_stage_state !== 'COMPLETED') {
+          req.faculty_stage_state = 'COMPLETED';
+          reqMutated = true;
+        }
+
+        reqAssignments.forEach((a) => {
+          if (a.request_id === req.id && a.role === 'academic_verification' && a.status !== 'APPROVED') {
+            a.status = 'APPROVED';
+            a.updated_at = nowIso;
+            assignsMutated = true;
+          }
+        });
+        reviewTasks.forEach((t) => {
+          if (t.request_id === req.id && t.task_type === 'academic_verification' && t.status !== 'COMPLETED') {
+            t.status = 'COMPLETED';
+            t.completed_at = t.completed_at || nowIso;
+            tasksMutated = true;
+          }
+        });
+
+        // Idempotent creation of missing Library, Accounts, and Lab clearance items (never resets existing!)
+        if (!hasSubjects || allSubsApproved) {
+          const matchedDept = departments.find(
+            (d) =>
+              this.isDepartmentMatch(d.id, req.department) ||
+              this.isDepartmentMatch(d.name, req.department)
+          );
+          const resolvedLabDeptName =
+            matchedDept?.name || this.resolveDepartmentDisplayName(req.department);
+
+          const routePlan: Array<{
+            authority: 'library' | 'accounts' | 'lab';
+            department_id?: string;
+            department_name: string;
+          }> = [
+            {
+              authority: 'library',
+              department_id: CENTRAL_LIBRARY_UNIT.id,
+              department_name: CENTRAL_LIBRARY_UNIT.name,
+            },
+            {
+              authority: 'accounts',
+              department_id: CENTRAL_ACCOUNTS_UNIT.id,
+              department_name: CENTRAL_ACCOUNTS_UNIT.name,
+            },
+            {
+              authority: 'lab',
+              department_id: matchedDept?.id,
+              department_name: resolvedLabDeptName,
+            },
+          ];
+
+          routePlan.forEach((plan) => {
+            const exists = items.some(
+              (ci) => ci.request_id === req.id && ci.authority === plan.authority
+            );
+            if (!exists) {
+              items.push({
+                id: `item-${req.id}-${plan.authority}`,
+                request_id: req.id,
+                authority: plan.authority,
+                department_id: plan.department_id,
+                department_name: plan.department_name,
+                status: 'PENDING',
+                payment_required: false,
+                payment_status: 'NOT_REQUIRED',
+                responsible_payment_authority: 'authority',
+                decision_cycle: 1,
+                updated_at: nowIso,
+              });
+              createdAuthorities.push(plan.authority);
+              itemsMutated = true;
+            }
+          });
+
+          if (!req.departments_routed_at) {
+            req.departments_routed_at = nowIso;
+            reqMutated = true;
+          }
+        }
+      }
+
+      // 4. Synchronize Stage 2 (Library, Accounts, Lab) & Stage 3/4 (HOD Review / Cleared) from persisted records
+      const reqItems = items.filter(
+        (ci) => ci.request_id === req.id && ['library', 'accounts', 'lab'].includes(ci.authority)
+      );
+      if (String(req.faculty_status || '').toUpperCase() === 'APPROVED') {
+        const libItem = reqItems.find((i) => i.authority === 'library');
+        const accItem = reqItems.find((i) => i.authority === 'accounts');
+        const labItem = reqItems.find((i) => i.authority === 'lab');
+
+        if (libItem && req.library_status !== libItem.status) {
+          req.library_status = libItem.status;
+          reqMutated = true;
+        }
+        if (accItem && req.accounts_status !== accItem.status) {
+          req.accounts_status = accItem.status;
+          reqMutated = true;
+        }
+        if (labItem && req.lab_status !== labItem.status) {
+          req.lab_status = labItem.status;
+          reqMutated = true;
+        }
+      }
+
+      // Sync shortage payment summary fields cleanly
+      this.deriveRejectionPaymentAggregates(req, reqRejs);
+      if (requests[reqIdx].faculty_stage_state !== req.faculty_stage_state) {
+        reqMutated = true;
+      }
+
+      // 5. Determine authoritative overall workflow status (never move completed stages backward!)
+      if (String(req.hod_status || '').toUpperCase() === 'APPROVED') {
+        if (req.status !== 'CLEARED') {
+          req.status = 'CLEARED';
+          reqMutated = true;
+        }
+        if (req.hall_ticket_eligibility !== 'ELIGIBLE') {
+          req.hall_ticket_eligibility = 'ELIGIBLE';
+          reqMutated = true;
+        }
+        if (!req.verification_id) {
+          req.verification_id = `CIT-VTU-2026-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+          reqMutated = true;
+        }
+        if (!req.cleared_at) {
+          req.cleared_at = req.hod_reviewed_at || nowIso;
+          reqMutated = true;
+        }
+      } else {
+        const prevOverall = String(req.status || '').toUpperCase();
+        const nextOverall = this.syncOverallRequestStatus(req, reqItems, reqRejs, reqSubs);
+        if (req.status !== nextOverall) {
+          req.status = nextOverall;
+          reqMutated = true;
+          if (nextOverall === 'HOD_REVIEW' && prevOverall !== 'HOD_REVIEW') {
+            hodJustUnlocked = true;
+          }
+        }
+      }
+
+      // Persist only collections that actually changed
+      if (subsMutated) set(STORAGE_KEYS.SUBJECT_ATTENDANCE, subjectRecords);
+      if (rejsMutated) set(STORAGE_KEYS.REJECTIONS, rejections);
+      if (itemsMutated) set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
+      if (assignsMutated) set(STORAGE_KEYS.REQUEST_FACULTY_ASSIGNMENTS, reqAssignments);
+      if (tasksMutated) set(STORAGE_KEYS.FACULTY_REVIEW_TASKS, reviewTasks);
+      if (reqMutated) {
+        req.updated_at = nowIso;
+        requests[reqIdx] = req;
+        set(STORAGE_KEYS.REQUESTS, requests);
+      }
+
+      // Emit idempotent audit logs & notifications on real forward transitions only
+      const existingLogs = get<AuditLog[]>(STORAGE_KEYS.AUDIT_LOGS, SEED_AUDIT_LOGS);
+      const student = profiles.find((p) => p.id === req.student_id);
+      const actorProfile = profiles.find((p) => p.id === resolvedActorId);
+      const resolvedDeptName = this.resolveDepartmentDisplayName(req.department);
+
+      if (
+        facultyJustCompleted &&
+        !existingLogs.some(
+          (l) => l.action === 'APPROVE_ACADEMIC_VERIFICATION' && l.entity_id === req.id
+        )
+      ) {
+        this.logAudit(
+          resolvedActorId,
+          actorProfile?.role || 'faculty',
+          'APPROVE_ACADEMIC_VERIFICATION',
+          'no_due_requests',
+          req.id,
+          { faculty_status: upperFacStatus },
+          { faculty_status: 'APPROVED', auto_routed: true, subjects_count: reqSubs.length }
+        );
+      }
+
+      if (createdAuthorities.length > 0) {
+        this.logAudit(
+          resolvedActorId,
+          actorProfile?.role || 'faculty',
+          'AUTO_ROUTE_DEPARTMENTS',
+          'no_due_requests',
+          req.id,
+          { faculty_status: 'APPROVED' },
+          {
+            request_code: req.request_code,
+            routed_authorities: createdAuthorities,
+            library_unit: CENTRAL_LIBRARY_UNIT.name,
+            accounts_unit: CENTRAL_ACCOUNTS_UNIT.name,
+            lab_department: resolvedDeptName,
+          },
+          {
+            department: resolvedDeptName,
+            summary: `Request ${req.request_code} automatically routed to ${createdAuthorities.join(', ')} in parallel.`,
+          }
+        );
+
+        const eligibleStaff = profiles.filter(
+          (p) => p.is_active && p.is_verified !== false && p.verification_status === 'VERIFIED'
+        );
+
+        if (createdAuthorities.includes('library')) {
+          eligibleStaff
+            .filter((p) => p.role === 'library_staff')
+            .forEach((libOfficer) => {
+              this.createNotification(
+                libOfficer.id,
+                'New Clearance Request in Central Library Queue',
+                `${student?.full_name || 'Student'} (${student?.student_id || req.request_code}, ${resolvedDeptName}) completed all faculty approvals and is ready for Central Library clearance.`,
+                'action_required',
+                '/clearance/library'
+              );
+            });
+        }
+        if (createdAuthorities.includes('accounts')) {
+          eligibleStaff
+            .filter((p) => p.role === 'accounts_staff')
+            .forEach((accOfficer) => {
+              this.createNotification(
+                accOfficer.id,
+                'New Clearance Request in Central Accounts Queue',
+                `${student?.full_name || 'Student'} (${student?.student_id || req.request_code}, ${resolvedDeptName}) completed all faculty approvals and is ready for Central Accounts clearance.`,
+                'action_required',
+                '/clearance/accounts'
+              );
+            });
+        }
+        if (createdAuthorities.includes('lab')) {
+          eligibleStaff
+            .filter(
+              (p) =>
+                p.role === 'lab_staff' &&
+                this.isDepartmentMatch(p.department_id || p.department, req.department)
+            )
+            .forEach((labOfficer) => {
+              this.createNotification(
+                labOfficer.id,
+                `New ${resolvedDeptName} Lab Clearance Request`,
+                `${student?.full_name || 'Student'} (${student?.student_id || req.request_code}) completed all faculty approvals and is ready for ${resolvedDeptName} Lab clearance.`,
+                'action_required',
+                '/clearance/lab'
+              );
+            });
+        }
+
+        this.createNotification(
+          req.student_id,
+          'Faculty Approvals Complete — Parallel Clearances Started',
+          `All required subject teachers approved (${req.request_code}). Your request is now active in Central Library, Central Accounts, and ${resolvedDeptName} Lab simultaneously.`,
+          'success',
+          '/student'
+        );
+      }
+
+      if (hodJustUnlocked) {
+        const hod = profiles.find(
+          (p) =>
+            p.role === 'hod' &&
+            p.is_active &&
+            this.isDepartmentMatch(p.department_id || p.department, req.department)
+        );
+        if (hod) {
+          this.createNotification(
+            hod.id,
+            'Request Ready for HOD Final Review',
+            `${student?.full_name || 'Student'} (${req.request_code}) is approved by Faculty, Library, Accounts, and Lab and awaiting final HOD approval.`,
+            'action_required',
+            '/hod'
+          );
+        }
+      }
+
+      return req;
+    } finally {
+      activeReconcileRequestIds.delete(requestId);
+    }
+  },
+
+  evaluateAndFinalizeFacultyStageIfReady(
+    requestId: string,
+    triggeredById: string
+  ): { completed: boolean; request: NoDueRequest } {
+    const rawReqs = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
+    const rawReq = rawReqs.find((r) => r.id === requestId);
+    if (!rawReq) throw new Error('Request not found');
+
+    const updatedAcad = this.recalculateOverallAttendance(
+      rawReq.student_id,
+      rawReq.academic_year,
+      rawReq.semester,
+      rawReq.id
+    );
+
+    const reconciled = this.reconcileAndProgressWorkflow(requestId, triggeredById);
+    const isCompleted = String(reconciled?.faculty_status || '').toUpperCase() === 'APPROVED';
+
+    if (
+      isCompleted &&
+      updatedAcad.attendance_status === 'ENTERED' &&
+      updatedAcad.attendance_percentage !== null
+    ) {
+      const minThreshold = this.getAttendanceThreshold();
+      if (updatedAcad.attendance_percentage < minThreshold) {
+        const existingWarnLog = get<AuditLog[]>(STORAGE_KEYS.AUDIT_LOGS, SEED_AUDIT_LOGS).some(
+          (l) => l.action === 'ATTENDANCE_THRESHOLD_WARNING_APPROVED' && l.entity_id === requestId
+        );
+        if (!existingWarnLog) {
+          this.logAudit(
+            triggeredById,
+            this.getProfileById(triggeredById)?.role || 'faculty',
+            'ATTENDANCE_THRESHOLD_WARNING_APPROVED',
+            'no_due_requests',
+            requestId,
+            { attendance: updatedAcad.attendance_percentage, threshold: minThreshold },
+            {
+              teacher_authoritative_approval: true,
+              warning_only: true,
+              message: `Overall attendance ${updatedAcad.attendance_percentage}% is below ${minThreshold}%, but all required subject teachers explicitly approved or settled via verified payment.`,
+            }
+          );
+        }
+      }
+    }
+
+    return { completed: isCompleted, request: this.getRequestById(requestId)! };
   },
 
   savePaymentQr(
@@ -5350,15 +6310,8 @@ export const Engine = {
       upi_id: string;
       instructions: string;
     },
-    adminId: string
+    actorId: string
   ): PaymentQrConfig {
-    if (adminId) {
-      const admin = this.getProfileById(adminId);
-      if (admin && admin.role !== 'admin') {
-        throw new Error('Unauthorized: Only System Administrators may manage payment QR configurations.');
-      }
-    }
-
     if (!qr.title || !qr.title.trim()) {
       throw new Error('Department / Desk title is required.');
     }
@@ -5382,38 +6335,93 @@ export const Engine = {
       throw new Error('Please select a target academic department for department payment QR configuration.');
     }
 
+    const qrs = this.getPaymentQrs();
+    const existingTarget = qr.id ? qrs.find((q) => q.id === qr.id) : undefined;
+    if (qr.id && !existingTarget) {
+      throw new Error('QR Config not found');
+    }
+
+    // Check caller permission against existing QR scope FIRST (prevents cross-dept hijack via qr.id)
+    if (existingTarget) {
+      this.assertCanManagePaymentQr(actorId, existingTarget);
+    }
+
     const isCentralUnitQr = qr.authority === 'library' || qr.authority === 'accounts' || qr.authority === 'common';
-    const matchedDept = !isCentralUnitQr && (qr.department_id || qr.department_name)
+    const targetDeptCandidate = qr.department_id || qr.department_name || existingTarget?.department_id || existingTarget?.department_name;
+    const matchedDept = !isCentralUnitQr && targetDeptCandidate
       ? this.getDepartments().find(
         (d) =>
-          this.isDepartmentMatch(d.id, qr.department_id || qr.department_name) ||
-          this.isDepartmentMatch(d.name, qr.department_name || qr.department_id)
+          this.isDepartmentMatch(d.id, targetDeptCandidate) ||
+          this.isDepartmentMatch(d.name, targetDeptCandidate)
       )
       : undefined;
 
-    const deptId = isCentralUnitQr ? undefined : (matchedDept?.id || qr.department_id);
-    const deptName = isCentralUnitQr ? undefined : (matchedDept?.name || qr.department_name);
+    const deptId = isCentralUnitQr ? undefined : (matchedDept?.id || qr.department_id || existingTarget?.department_id);
+    const deptName = isCentralUnitQr ? undefined : (matchedDept?.name || qr.department_name || existingTarget?.department_name);
+
+    const actor = this.assertCanManagePaymentQr(actorId, {
+      authority: qr.authority,
+      department_id: deptId,
+      department_name: deptName,
+    });
+
+    if (qr.authority === 'lab' && actor.role === 'hod' && !deptId) {
+      throw new Error('Access Denied: Department HOD must configure a Lab QR strictly within their own department.');
+    }
+
     const desiredActive = qr.is_active ?? true;
+    const candidateImageUrl = qr.qr_image_url !== undefined ? qr.qr_image_url : (existingTarget?.qr_image_url || '');
+    const candidateUpi = qr.upi_id.trim();
+    const isStillDemoPlaceholder =
+      qr.is_demo === true ||
+      (candidateUpi.toLowerCase().endsWith('@test.invalid') &&
+        (!candidateImageUrl || candidateImageUrl.includes('DEMO+QR+PLACEHOLDER') || candidateImageUrl.includes('DEMO%20QR%20PLACEHOLDER')));
 
-    const qrs = this.getPaymentQrs();
     let updated: PaymentQrConfig;
+    let operationLabel = 'UPLOAD';
+    let prevStateSnapshot: any = null;
 
-    if (qr.id) {
-      const idx = qrs.findIndex((q) => q.id === qr.id);
-      if (idx === -1) throw new Error('QR Config not found');
+    // If caller saved without id, replace an existing demo placeholder in same scope seamlessly (or check auth against active existing valid QR!)
+    const matchingExistingScopeIdx = existingTarget
+      ? qrs.findIndex((q) => q.id === existingTarget.id)
+      : qrs.findIndex((q) => {
+        if (q.authority !== qr.authority) return false;
+        if (!deptId) return !q.department_id;
+        return Boolean(q.department_id && this.isDepartmentMatch(q.department_id, deptId));
+      });
+
+    if (matchingExistingScopeIdx !== -1) {
+      const targetRow = qrs[matchingExistingScopeIdx];
+      this.assertCanManagePaymentQr(actorId, targetRow);
+      prevStateSnapshot = {
+        id: targetRow.id,
+        authority: targetRow.authority,
+        department_id: targetRow.department_id,
+        department_name: targetRow.department_name,
+        upi_id: targetRow.upi_id,
+        payment_amount: targetRow.payment_amount,
+        is_demo: this.isDemoPaymentQr(targetRow),
+        is_active: targetRow.is_active,
+      };
+      operationLabel = this.isDemoPaymentQr(targetRow) ? 'UPLOAD' : 'REPLACE';
       updated = {
-        ...qrs[idx],
+        ...targetRow,
         ...qr,
-        department_id: deptId ?? qrs[idx].department_id,
-        department_name: deptName ?? qrs[idx].department_name,
-        payment_amount: cleanAmount !== undefined ? cleanAmount : qrs[idx].payment_amount,
-        default_amount: cleanAmount !== undefined ? cleanAmount : qrs[idx].default_amount,
-        qr_image_url: qr.qr_image_url !== undefined ? qr.qr_image_url : (qrs[idx].qr_image_url || ''),
+        id: targetRow.id,
+        department_id: deptId ?? targetRow.department_id,
+        department_name: deptName ?? targetRow.department_name,
+        payment_amount: cleanAmount !== undefined ? cleanAmount : targetRow.payment_amount,
+        default_amount: cleanAmount !== undefined ? cleanAmount : targetRow.default_amount,
+        qr_image_url: candidateImageUrl,
         is_active: desiredActive,
-        updated_by: adminId,
+        is_demo: isStillDemoPlaceholder,
+        demo_banner: isStillDemoPlaceholder ? DEMO_QR_BANNER : undefined,
+        managed_by_role: actor.role === 'hod' ? 'hod' : 'admin',
+        updated_by: actor.id,
+        updated_by_name: actor.full_name,
         updated_at: new Date().toISOString(),
       };
-      qrs[idx] = updated;
+      qrs[matchingExistingScopeIdx] = updated;
     } else {
       updated = {
         id: `qr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -5421,14 +6429,18 @@ export const Engine = {
         department_id: deptId,
         department_name: deptName,
         title: qr.title.trim(),
-        upi_id: qr.upi_id.trim(),
+        upi_id: candidateUpi,
         account_details: qr.account_details || '',
-        qr_image_url: qr.qr_image_url || '',
+        qr_image_url: candidateImageUrl,
         payment_amount: cleanAmount,
         default_amount: cleanAmount,
         instructions: qr.instructions,
         is_active: desiredActive,
-        updated_by: adminId,
+        is_demo: isStillDemoPlaceholder,
+        demo_banner: isStillDemoPlaceholder ? DEMO_QR_BANNER : undefined,
+        managed_by_role: actor.role === 'hod' ? 'hod' : 'admin',
+        updated_by: actor.id,
+        updated_by_name: actor.full_name,
         updated_at: new Date().toISOString(),
       };
       qrs.push(updated);
@@ -5439,7 +6451,7 @@ export const Engine = {
       qrs.forEach((other, idx) => {
         if (other.id !== updated.id && other.authority === updated.authority) {
           const sameDept = updated.department_id
-            ? this.isDepartmentMatch(other.department_id || other.department_name, updated.department_id)
+            ? Boolean(other.department_id && this.isDepartmentMatch(other.department_id, updated.department_id))
             : !other.department_id;
           if (sameDept && other.is_active) {
             qrs[idx] = { ...other, is_active: false, updated_at: new Date().toISOString() };
@@ -5450,24 +6462,108 @@ export const Engine = {
 
     set(STORAGE_KEYS.PAYMENT_QRS, qrs);
 
-    this.logAudit(adminId, 'admin', 'MANAGE_PAYMENT_QR', 'payment_qr_configs', updated.id, null, updated);
+    const scopeDesc = updated.department_name
+      ? `${updated.department_name} (${updated.authority})`
+      : updated.authority.toUpperCase();
+    this.logAudit(
+      actor.id,
+      actor.role,
+      'MANAGE_PAYMENT_QR',
+      'payment_qr_configs',
+      updated.id,
+      prevStateSnapshot,
+      {
+        ...updated,
+        operation: operationLabel,
+      },
+      {
+        userName: actor.full_name,
+        userIdentifier: actor.staff_id || actor.email,
+        department: updated.department_name || actor.department,
+        summary: `${actor.role.toUpperCase()} ${actor.full_name} ${operationLabel === 'UPLOAD' ? 'uploaded' : 'replaced/updated'} ${scopeDesc} QR (${updated.upi_id})`,
+      }
+    );
     return updated;
   },
 
-  togglePaymentQrActive(qrId: string, isActive: boolean, adminId: string): PaymentQrConfig {
-    const admin = this.getProfileById(adminId);
-    if (!admin || admin.role !== 'admin') {
-      throw new Error('Unauthorized: Only System Administrators may enable or disable department payment options.');
-    }
+  removePaymentQr(qrId: string, actorId: string): PaymentQrConfig {
+    const qrs = this.getPaymentQrs();
+    const idx = qrs.findIndex((q) => q.id === qrId);
+    if (idx === -1) throw new Error('Payment QR configuration not found.');
+
+    const target = qrs[idx];
+    const actor = this.assertCanManagePaymentQr(actorId, target);
+    const prevState = {
+      id: target.id,
+      authority: target.authority,
+      department_id: target.department_id,
+      department_name: target.department_name,
+      title: target.title,
+      upi_id: target.upi_id,
+      payment_amount: target.payment_amount,
+      is_demo: this.isDemoPaymentQr(target),
+      is_active: target.is_active,
+    };
+
+    const dept = target.department_id
+      ? this.getDepartments().find((d) => this.isDepartmentMatch(d.id, target.department_id))
+      : undefined;
+
+    const resetDemo = this.buildDemoPaymentQr({
+      id: target.id,
+      authority: target.authority,
+      departmentId: target.department_id,
+      departmentName: dept?.name || target.department_name,
+      departmentCode: dept?.code,
+    });
+    resetDemo.updated_by = actor.id;
+    resetDemo.updated_by_name = actor.full_name;
+    resetDemo.updated_at = new Date().toISOString();
+
+    qrs[idx] = resetDemo;
+    set(STORAGE_KEYS.PAYMENT_QRS, qrs);
+
+    const scopeDesc = target.department_name
+      ? `${target.department_name} (${target.authority})`
+      : target.authority.toUpperCase();
+    this.logAudit(
+      actor.id,
+      actor.role,
+      'REMOVE_PAYMENT_QR',
+      'payment_qr_configs',
+      target.id,
+      prevState,
+      {
+        id: resetDemo.id,
+        authority: resetDemo.authority,
+        department_id: resetDemo.department_id,
+        department_name: resetDemo.department_name,
+        is_demo: true,
+        demo_banner: DEMO_QR_BANNER,
+      },
+      {
+        userName: actor.full_name,
+        userIdentifier: actor.staff_id || actor.email,
+        department: target.department_name || actor.department,
+        summary: `${actor.role.toUpperCase()} ${actor.full_name} removed custom ${scopeDesc} QR and restored temporary Demo placeholder`,
+      }
+    );
+
+    return resetDemo;
+  },
+
+  togglePaymentQrActive(qrId: string, isActive: boolean, actorId: string): PaymentQrConfig {
     const qrs = this.getPaymentQrs();
     const idx = qrs.findIndex((q) => q.id === qrId);
     if (idx === -1) throw new Error('Payment QR configuration not found.');
     const prev = { ...qrs[idx] };
+    const actor = this.assertCanManagePaymentQr(actorId, prev);
 
     qrs[idx] = {
       ...qrs[idx],
       is_active: Boolean(isActive),
-      updated_by: adminId,
+      updated_by: actor.id,
+      updated_by_name: actor.full_name,
       updated_at: new Date().toISOString(),
     };
 
@@ -5475,7 +6571,7 @@ export const Engine = {
       qrs.forEach((other, j) => {
         if (other.id !== qrId && other.authority === qrs[idx].authority) {
           const sameDept = qrs[idx].department_id
-            ? this.isDepartmentMatch(other.department_id || other.department_name, qrs[idx].department_id)
+            ? Boolean(other.department_id && this.isDepartmentMatch(other.department_id, qrs[idx].department_id))
             : !other.department_id;
           if (sameDept && other.is_active) {
             qrs[j] = { ...other, is_active: false, updated_at: new Date().toISOString() };
@@ -5486,19 +6582,28 @@ export const Engine = {
 
     set(STORAGE_KEYS.PAYMENT_QRS, qrs);
     this.logAudit(
-      adminId,
-      'admin',
+      actor.id,
+      actor.role,
       'TOGGLE_PAYMENT_QR',
       'payment_qr_configs',
       qrId,
       { is_active: prev.is_active },
-      { is_active: Boolean(isActive), department: qrs[idx].department_name || qrs[idx].authority }
+      { is_active: Boolean(isActive), department: qrs[idx].department_name || qrs[idx].authority },
+      {
+        userName: actor.full_name,
+        userIdentifier: actor.staff_id || actor.email,
+        department: qrs[idx].department_name || actor.department,
+        summary: `${actor.role.toUpperCase()} ${actor.full_name} ${Boolean(isActive) ? 'enabled' : 'disabled'} QR ${qrs[idx].title}`,
+      }
     );
     return qrs[idx];
   },
 
   // Requests (Section 6: Human-Readable Request ID e.g. ND-2026-000125)
   getRequests(): NoDueRequest[] {
+    if (!isReconcilingAllRequests) {
+      this.reconcileAllWorkflows();
+    }
     const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
     const profiles = this.getProfiles();
     const clearanceItems = this.getClearanceItems();
@@ -5524,7 +6629,44 @@ export const Engine = {
             latest_submission: itemSubs[0] || ci.latest_submission,
           };
         });
-      const reqRejections = rejections.filter((r) => r.request_id === req.id);
+      const reqRejections = rejections
+        .filter((r) => r.request_id === req.id)
+        .map((r) => {
+          const rejTargetId =
+            r.payment_target_id || (r.payment_required && r.subject_record_id ? `rej-pay-${r.id}` : undefined);
+          const subMatch = reqPayments.find(
+            (p) => p.rejection_id === r.id || (rejTargetId && p.clearance_item_id === rejTargetId)
+          );
+          const rejDeptQr = r.payment_qr_id
+            ? qrs.find(
+              (q) =>
+                q.id === r.payment_qr_id &&
+                (!q.department_id && !q.department_name
+                  ? true
+                  : this.isDepartmentMatch(q.department_id || q.department_name, req.department))
+            )
+            : undefined;
+          const fallbackDeptQr = this.getActiveQrForDepartment(req.department);
+          const matchedRejQr =
+            (r.payment_qr_id === commonQr?.id ? commonQr : undefined) ||
+            activeCommonQr ||
+            rejDeptQr ||
+            fallbackDeptQr;
+          const inferredStatus = r.payment_required
+            ? r.payment_status || subMatch?.verification_status || 'PENDING_PAYMENT'
+            : r.payment_status || 'NOT_REQUIRED';
+          return {
+            ...r,
+            payment_target_id: rejTargetId,
+            payment_status: inferredStatus,
+            payment_submission_id: r.payment_submission_id || subMatch?.id,
+            payment_qr: r.payment_required ? matchedRejQr : undefined,
+            resolved:
+              typeof r.resolved === 'boolean'
+                ? r.resolved
+                : String(inferredStatus || '').toUpperCase() === 'CONFIRMED',
+          };
+        });
       const reqResubmissions = resubmissions.filter((rs) => rs.request_id === req.id);
       const deptSpecificShortageQr = req.attendance_shortage_qr_id
         ? qrs.find(
@@ -5540,7 +6682,7 @@ export const Engine = {
         activeCommonQr ||
         deptSpecificShortageQr;
 
-      return {
+      const hydratedReq: NoDueRequest = {
         ...req,
         student,
         clearance_items: items,
@@ -5549,6 +6691,11 @@ export const Engine = {
         attendance_shortage_qr: matchedShortageQr,
         payment_history: reqPayments,
       };
+      this.deriveRejectionPaymentAggregates(hydratedReq, reqRejections);
+      hydratedReq.rejection_payment_obligations = reqRejections.filter(
+        (r) => r.authority_or_stage === 'faculty' && r.payment_required
+      );
+      return hydratedReq;
     });
   },
 
@@ -5579,7 +6726,8 @@ export const Engine = {
           !this.hasActiveTeacherAssignmentForDepartment(user.id, req.department, undefined, {
             academic_year: req.academic_year,
             semester: req.semester,
-          })
+          }) &&
+          !this.getSubjectAttendanceForStudent(req.student_id, req.id).some((s) => s.faculty_id === user.id)
         ) {
           throw new Error('Access Denied: Head of Department cannot view clearance requests outside their authorized department.');
         }
@@ -6173,12 +7321,17 @@ export const Engine = {
       const subjects = this.getSubjectAttendanceForStudent(req.student_id, req.id);
 
       // Section 26.F.5, 32.C & 34.E: Teaching staff can review only requests within their authorized teaching scope and department
+      // Auto-triggered completion from authorized Department HOD payment verification is permitted for the HOD's department.
       if (faculty.role === 'faculty' || faculty.role === 'hod') {
+        const isHodDeptAutoTrigger =
+          autoTriggered &&
+          faculty.role === 'hod' &&
+          this.isDepartmentMatch(faculty.department_id || faculty.department, req.department);
         const isAssigned = req.assigned_faculty_id === facultyId ||
           (req.assigned_faculty_ids && req.assigned_faculty_ids.includes(facultyId)) ||
           subjects.some((s) => s.faculty_id === facultyId);
         const isAuthorizedDept = this.isFacultyAuthorizedForStudentScope(faculty, req.department, undefined, req);
-        if (!isAssigned || !isAuthorizedDept) {
+        if (!isHodDeptAutoTrigger && (!isAssigned || !isAuthorizedDept)) {
           throw new Error('Access Denied: Faculty members can only review clearance requests within their assigned scope and authorized department.');
         }
       }
@@ -6207,24 +7360,23 @@ export const Engine = {
       const condonationAllowed = this.getCondonationRule();
       const hasConfirmedShortagePayment = req.attendance_shortage_payment_status === 'CONFIRMED';
 
-      if (acad.attendance_percentage < minThreshold) {
-        if (!(condonationAllowed && hasConfirmedShortagePayment)) {
-          throw new Error(
-            `Academic Approval Blocked: Student attendance is ${acad.attendance_percentage}%, which is below the mandatory threshold of ${minThreshold}%. Payment alone cannot bypass attendance eligibility requirements unless an explicit institutional condonation rule permits it.`
-          );
-        }
-        this.logAudit(
-          facultyId,
-          faculty.role,
-          'CONDONATION_ELIGIBILITY_APPLIED',
-          'no_due_requests',
-          requestId,
-          { attendance: acad.attendance_percentage, threshold: minThreshold },
-          { condonation_rule: true, shortage_payment_status: req.attendance_shortage_payment_status }
+      const unresolvedPaymentObligations = this.getRejections().filter(
+        (rej) =>
+          rej.request_id === req.id &&
+          rej.authority_or_stage === 'faculty' &&
+          rej.payment_required &&
+          !rej.resolved &&
+          String(rej.payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED' &&
+          (Boolean(rej.subject_record_id) ||
+            String(req.attendance_shortage_payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED')
+      );
+      if (unresolvedPaymentObligations.length > 0) {
+        throw new Error(
+          `Academic Approval Blocked: ${unresolvedPaymentObligations.length} subject rejection payment obligation(s) still require payment or verification.`
         );
       }
 
-      // Section 35.4: Block the Next Workflow Stage Until All Teachers Approve
+      // Section 35.4: Block Next Stage Until All Required Subject Teachers Explicitly Approve (or Verified Payment Resolves)
       if (subjects.length > 0) {
         const unapproved = subjects.filter((s) => s.approval_status !== 'APPROVED');
         if (unapproved.length > 0) {
@@ -6254,9 +7406,43 @@ export const Engine = {
         }
       }
 
+      if (subjects.length === 0 && acad.attendance_percentage < minThreshold) {
+        if (!(condonationAllowed && hasConfirmedShortagePayment)) {
+          throw new Error(
+            `Academic Approval Blocked: Student attendance is ${acad.attendance_percentage}%, which is below the mandatory threshold of ${minThreshold}%. Payment alone cannot bypass attendance eligibility requirements unless an explicit institutional condonation rule permits it.`
+          );
+        }
+        this.logAudit(
+          facultyId,
+          faculty.role,
+          'CONDONATION_ELIGIBILITY_APPLIED',
+          'no_due_requests',
+          requestId,
+          { attendance: acad.attendance_percentage, threshold: minThreshold },
+          {
+            condonation_rule: condonationAllowed,
+            shortage_payment_status: req.attendance_shortage_payment_status,
+          }
+        );
+      } else if (condonationAllowed && hasConfirmedShortagePayment && acad.attendance_percentage < minThreshold) {
+        this.logAudit(
+          facultyId,
+          faculty.role,
+          'CONDONATION_ELIGIBILITY_APPLIED',
+          'no_due_requests',
+          requestId,
+          { attendance: acad.attendance_percentage, threshold: minThreshold },
+          {
+            condonation_rule: true,
+            shortage_payment_status: req.attendance_shortage_payment_status,
+          }
+        );
+      }
+
       const prevStatus = req.faculty_status;
       const nowIso = new Date().toISOString();
       req.faculty_status = 'APPROVED';
+      req.faculty_stage_state = 'COMPLETED';
       req.faculty_remarks = remarks;
       req.faculty_reviewed_at = nowIso;
       req.faculty_auto_routed = autoTriggered;
@@ -7023,7 +8209,12 @@ export const Engine = {
   },
 
   // Derive aggregate request workflow status safely without cross-department interference
-  syncOverallRequestStatus(req: NoDueRequest, allItems?: ClearanceItem[]): NoDueRequest['status'] {
+  syncOverallRequestStatus(
+    req: NoDueRequest,
+    allItems?: ClearanceItem[],
+    allRejections?: RejectionHistoryItem[],
+    allSubjects?: SubjectAttendanceRecord[]
+  ): NoDueRequest['status'] {
     if (req.hod_status === 'APPROVED' || req.status === 'CLEARED') {
       return 'CLEARED';
     }
@@ -7034,19 +8225,58 @@ export const Engine = {
     const reqItems = (allItems || this.getClearanceItems()).filter(
       (i) => i.request_id === req.id && ['library', 'accounts', 'lab'].includes(i.authority)
     );
+    const reqRejs = (allRejections || this.getRejections()).filter(
+      (r) => r.request_id === req.id && r.authority_or_stage === 'faculty'
+    );
+    const subjectPayObligations = reqRejs.filter((r) => Boolean(r.subject_record_id) && r.payment_required);
+    const unresolvedSubjectPay = subjectPayObligations.filter(
+      (r) => !r.resolved && String(r.payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED'
+    );
+    const reqSubjects = (allSubjects || this.getSubjectAttendanceForStudent(req.student_id, req.id)).filter(
+      (s) => s.request_id === req.id
+    );
+
+    const hasUnpaidFacultyPay =
+      subjectPayObligations.length > 0
+        ? unresolvedSubjectPay.some((r) =>
+          ['PENDING_PAYMENT', 'PAYMENT_REQUIRED', 'AWAITING_PAYMENT', 'REQUIRED', 'REJECTED'].includes(
+            String(r.payment_status || 'PENDING_PAYMENT').toUpperCase()
+          )
+        )
+        : Boolean(
+          req.attendance_shortage_payment_required &&
+          ['PENDING_PAYMENT', 'PAYMENT_REQUIRED', 'AWAITING_PAYMENT', 'REQUIRED', 'REJECTED'].includes(
+            String(req.attendance_shortage_payment_status || '').toUpperCase()
+          )
+        );
+
+    const hasRejectedNonPaySubject =
+      req.faculty_status !== 'APPROVED' &&
+      reqSubjects.some((s) => {
+        if (s.approval_status !== 'REJECTED') return false;
+        const payRej = subjectPayObligations.find((r) => r.subject_record_id === s.id && !r.resolved);
+        if (!payRej) return true;
+        return String(payRej.payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'PENDING_REVIEW';
+      });
+
+    const hasPendingReviewFacultyPay =
+      subjectPayObligations.length > 0
+        ? unresolvedSubjectPay.some((r) => String(r.payment_status || '').toUpperCase() === 'PENDING_REVIEW')
+        : Boolean(
+          req.attendance_shortage_payment_required &&
+          String(req.attendance_shortage_payment_status || '').toUpperCase() === 'PENDING_REVIEW'
+        );
 
     const hasPendingReviewPayment =
       reqItems.some(
         (i) => i.payment_required && (i.payment_status || '').toUpperCase() === 'PENDING_REVIEW'
-      ) ||
-      Boolean(
-        req.attendance_shortage_payment_required &&
-        (req.attendance_shortage_payment_status || '').toUpperCase() === 'PENDING_REVIEW'
-      );
+      ) || hasPendingReviewFacultyPay;
 
     const hasOutstandingRejectionOrPayment =
       (req.faculty_status === 'REJECTED' &&
         (req.attendance_shortage_payment_status || '').toUpperCase() !== 'PENDING_REVIEW') ||
+      hasUnpaidFacultyPay ||
+      hasRejectedNonPaySubject ||
       reqItems.some((i) => {
         const payUp = (i.payment_status || '').toUpperCase();
         const itemWaitingPayReview = i.payment_required && payUp === 'PENDING_REVIEW';
@@ -7190,11 +8420,19 @@ export const Engine = {
       authority,
       isCentralAuthority ? undefined : (user?.department_id || user?.department)
     ) || null;
-    const deptMatchedQrs = this.getPaymentQrs().filter(
-      (q) =>
-        q.authority === authority &&
-        (isCentralAuthority || !user || user.role === 'admin' || !q.department_id || this.isDepartmentMatch(user.department_id || user.department, q.department_id || q.department_name))
-    );
+    const deptScopedQrs = this.getPaymentQrs().filter((q) => {
+      if (q.authority !== authority) return false;
+      if (isCentralAuthority) return !q.department_id;
+      if (!user || user.role === 'admin') return true;
+      return Boolean(
+        q.department_id &&
+        this.isDepartmentMatch(user.department_id || user.department, q.department_id || q.department_name)
+      );
+    });
+    const deptMatchedQrs =
+      deptScopedQrs.length > 0
+        ? deptScopedQrs
+        : this.getPaymentQrs().filter((q) => q.authority === authority && !q.department_id);
 
     const commonQr = this.getCommonPaymentQr();
     const commonQrActive = commonQr && commonQr.is_active && commonQr.qr_image_url?.trim() ? commonQr : null;
@@ -7466,26 +8704,6 @@ export const Engine = {
 
         const nextOverall = this.syncOverallRequestStatus(req, items);
         req.status = nextOverall;
-
-        // If all 3 clearances AND faculty are approved and no unresolved action/payment remains, notify HOD
-        if (nextOverall === 'HOD_REVIEW') {
-          const hod = this.getProfiles().find(
-            (p) =>
-              p.role === 'hod' &&
-              p.is_active &&
-              this.isDepartmentMatch(p.department_id || p.department, req.department)
-          );
-          if (hod) {
-            this.createNotification(
-              hod.id,
-              'Request Ready for HOD Final Review',
-              `${req.student?.full_name || 'Student'} (${req.request_code}) is fully approved by all authorities and awaiting final review.`,
-              'action_required',
-              '/hod'
-            );
-          }
-        }
-
         req.updated_at = new Date().toISOString();
         requests[reqIdx] = req;
         set(STORAGE_KEYS.REQUESTS, requests);
@@ -7538,6 +8756,8 @@ export const Engine = {
           'success',
           '/student'
         );
+
+        this.reconcileAndProgressWorkflow(req.id, params.reviewerId);
       } else {
         if (!params.rejectionCategory) {
           throw new Error('Rejection category is mandatory');
@@ -7577,7 +8797,7 @@ export const Engine = {
           const configuredAmt = deptOrDeskQr
             ? (deptOrDeskQr.payment_amount ?? deptOrDeskQr.default_amount)
             : undefined;
-          if (!paymentAmount || paymentAmount <= 0) {
+          if ((!paymentAmount || paymentAmount <= 0) && configuredAmt && configuredAmt > 0) {
             paymentAmount = configuredAmt;
           }
           if (!paymentInstructions || !paymentInstructions.trim()) {
@@ -7592,8 +8812,11 @@ export const Engine = {
         }
 
         if (paymentRequired) {
-          if (!paymentAmount || paymentAmount <= 0) {
-            throw new Error('A positive payment amount is required when payment is requested.');
+          if (paymentAmount !== undefined && paymentAmount !== null && (!Number.isFinite(paymentAmount) || paymentAmount < 0)) {
+            throw new Error('Payment amount must be a valid non-negative number.');
+          }
+          if (paymentAmount === 0) {
+            paymentAmount = undefined;
           }
           const commonQr = this.getCommonPaymentQr();
           const isCommonSelected = paymentQrId === commonQr?.id;
@@ -7724,25 +8947,42 @@ export const Engine = {
   submitPaymentEvidence(params: {
     clearanceItemId: string;
     studentId: string;
-    amount: number;
+    amount?: number;
     screenshotUrl: string;
     transactionReference?: string;
     notes?: string;
     requestId?: string;
+    rejectionId?: string;
+    subjectRecordId?: string;
   }): PaymentSubmission {
     const items = this.getClearanceItems();
+    const rejections = this.getRejections();
     const requests = get<NoDueRequest[]>(STORAGE_KEYS.REQUESTS, SEED_REQUESTS);
     const itemIdx = items.findIndex((i) => i.id === params.clearanceItemId);
+    const rejIdx =
+      itemIdx === -1
+        ? rejections.findIndex(
+          (r) =>
+            (params.rejectionId && r.id === params.rejectionId) ||
+            (r.payment_target_id && r.payment_target_id === params.clearanceItemId) ||
+            `rej-pay-${r.id}` === params.clearanceItemId
+        )
+        : -1;
     const isDeptShortageTarget =
       itemIdx === -1 &&
+      rejIdx === -1 &&
       (params.clearanceItemId.startsWith('dept-shortage-') || Boolean(params.requestId));
 
     let reqIdx = -1;
     let item: ClearanceItem | undefined;
+    let targetRejectionIdx = rejIdx;
+    let targetRejection: RejectionHistoryItem | undefined =
+      rejIdx !== -1 ? rejections[rejIdx] : undefined;
     let targetAuthority: AuthorityType = 'department';
     let targetQrId: string | undefined;
     let expectedAmount: number | undefined;
     let deptName = '';
+    let resolvedClearanceItemId = params.clearanceItemId;
 
     if (itemIdx !== -1) {
       item = items[itemIdx];
@@ -7752,6 +8992,19 @@ export const Engine = {
       targetQrId = item.payment_qr_id;
       expectedAmount = item.payment_amount;
       deptName = item.payment_department || this.resolveDepartmentDisplayName(requests[reqIdx].department);
+    } else if (targetRejection) {
+      if (!targetRejection.payment_required) {
+        throw new Error('Payment is not required for this rejection record.');
+      }
+      reqIdx = requests.findIndex((r) => r.id === targetRejection!.request_id);
+      if (reqIdx === -1) throw new Error('Associated No-Due request not found.');
+      targetAuthority = 'department';
+      targetQrId = targetRejection.payment_qr_id || requests[reqIdx].attendance_shortage_qr_id;
+      expectedAmount = targetRejection.payment_amount;
+      deptName =
+        targetRejection.department || this.resolveDepartmentDisplayName(requests[reqIdx].department);
+      resolvedClearanceItemId =
+        targetRejection.payment_target_id || `rej-pay-${targetRejection.id}`;
     } else if (isDeptShortageTarget) {
       const extractedReqId = params.clearanceItemId.startsWith('dept-shortage-')
         ? params.clearanceItemId.replace('dept-shortage-', '')
@@ -7759,15 +9012,54 @@ export const Engine = {
       reqIdx = requests.findIndex((r) => r.id === extractedReqId);
       if (reqIdx === -1) throw new Error('Associated No-Due request not found.');
       const r = requests[reqIdx];
-      if (!r.attendance_shortage_payment_required) {
-        throw new Error('Attendance shortage payment is not required for this request.');
+
+      const subjectObligations = rejections.filter(
+        (rej) =>
+          rej.request_id === r.id &&
+          rej.authority_or_stage === 'faculty' &&
+          rej.payment_required &&
+          Boolean(rej.subject_record_id)
+      );
+      if (subjectObligations.length > 0) {
+        const matchBySubject = params.subjectRecordId
+          ? subjectObligations.findIndex((rej) => rej.subject_record_id === params.subjectRecordId)
+          : -1;
+        if (matchBySubject !== -1) {
+          targetRejection = subjectObligations[matchBySubject];
+          targetRejectionIdx = rejections.findIndex((x) => x.id === targetRejection!.id);
+        } else {
+          const unresolved = subjectObligations.filter(
+            (rej) => !rej.resolved && String(rej.payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED'
+          );
+          if (unresolved.length > 1) {
+            throw new Error(
+              'Ambiguous Payment Target: Multiple rejected subjects require separate independent payments. Submit payment specifically for each rejected subject obligation.'
+            );
+          }
+          if (unresolved.length === 1) {
+            targetRejection = unresolved[0];
+            targetRejectionIdx = rejections.findIndex((x) => x.id === targetRejection!.id);
+          } else {
+            throw new Error('All subject rejection payment obligations for this request have already been resolved.');
+          }
+        }
+        targetAuthority = 'department';
+        targetQrId = targetRejection.payment_qr_id || r.attendance_shortage_qr_id;
+        expectedAmount = targetRejection.payment_amount;
+        deptName = targetRejection.department || this.resolveDepartmentDisplayName(r.department);
+        resolvedClearanceItemId =
+          targetRejection.payment_target_id || `rej-pay-${targetRejection.id}`;
+      } else {
+        if (!r.attendance_shortage_payment_required) {
+          throw new Error('Attendance shortage payment is not required for this request.');
+        }
+        targetAuthority = 'department';
+        targetQrId = r.attendance_shortage_qr_id;
+        expectedAmount = r.attendance_shortage_amount;
+        deptName = r.attendance_shortage_department || this.resolveDepartmentDisplayName(r.department);
       }
-      targetAuthority = 'department';
-      targetQrId = r.attendance_shortage_qr_id;
-      expectedAmount = r.attendance_shortage_amount;
-      deptName = r.attendance_shortage_department || this.resolveDepartmentDisplayName(r.department);
     } else {
-      throw new Error('Clearance item not found');
+      throw new Error('Clearance item or rejection payment obligation not found');
     }
 
     const req = requests[reqIdx];
@@ -7777,6 +9069,20 @@ export const Engine = {
 
     if (item && !item.payment_required) {
       throw new Error('Payment is not required for this clearance item.');
+    }
+
+    if (targetRejection) {
+      const rejPayUp = String(targetRejection.payment_status || 'PENDING_PAYMENT').toUpperCase();
+      if (targetRejection.resolved || rejPayUp === 'CONFIRMED') {
+        throw new Error(
+          `Duplicate Payment Blocked: Payment for "${targetRejection.subject_name || 'this rejection'}" has already been verified and resolved.`
+        );
+      }
+      if (rejPayUp === 'PENDING_REVIEW') {
+        throw new Error(
+          `Payment evidence for "${targetRejection.subject_name || 'this rejection'}" is already submitted and awaiting verification.`
+        );
+      }
     }
 
     // Enforce Admin enable/disable payment option rule (or active HOD common QR)
@@ -7810,13 +9116,21 @@ export const Engine = {
       throw new Error('Payment screenshot upload is required.');
     }
 
-    if (!params.amount || params.amount <= 0) {
-      throw new Error('Payment amount must be positive.');
+    if (params.amount !== undefined && params.amount !== null) {
+      if (!Number.isFinite(params.amount) || params.amount < 0) {
+        throw new Error('Payment amount must be a non-negative number.');
+      }
     }
 
-    if (expectedAmount && expectedAmount > 0 && Math.abs(params.amount - expectedAmount) > 0.01) {
-      throw new Error(`Payment amount must match the required department fee of ₹${expectedAmount.toFixed(2)}.`);
+    if (expectedAmount && expectedAmount > 0) {
+      if (params.amount === undefined || params.amount === null || params.amount <= 0 || Math.abs(params.amount - expectedAmount) > 0.01) {
+        throw new Error(`Payment amount must match the required department fee of ₹${expectedAmount.toFixed(2)}.`);
+      }
     }
+    const cleanSubmittedAmount =
+      typeof params.amount === 'number' && Number.isFinite(params.amount) && params.amount > 0
+        ? params.amount
+        : undefined;
 
     const student = this.getProfileById(params.studentId);
     const profiles = this.getProfiles();
@@ -7824,7 +9138,8 @@ export const Engine = {
     const priorRejected = payments.find(
       (p) =>
         p.request_id === req.id &&
-        p.clearance_item_id === params.clearanceItemId &&
+        ((targetRejection && p.rejection_id === targetRejection.id) ||
+          p.clearance_item_id === resolvedClearanceItemId) &&
         p.verification_status === 'REJECTED'
     );
 
@@ -7834,7 +9149,7 @@ export const Engine = {
 
     const submission: PaymentSubmission = {
       id: `pay-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      clearance_item_id: params.clearanceItemId,
+      clearance_item_id: resolvedClearanceItemId,
       request_id: req.id,
       request_code: req.request_code,
       student_id: params.studentId,
@@ -7843,12 +9158,17 @@ export const Engine = {
       department: deptName,
       department_id: matchedDept?.id || student?.department_id,
       authority: targetAuthority,
-      amount: params.amount,
+      amount: cleanSubmittedAmount,
       screenshot_url: params.screenshotUrl,
       transaction_reference: params.transactionReference?.trim(),
       student_notes: params.notes?.trim(),
       verification_status: 'PENDING_REVIEW',
       resubmission_of: priorRejected?.id,
+      rejection_id: targetRejection?.id,
+      subject_record_id: targetRejection?.subject_record_id,
+      subject_name: targetRejection?.subject_name,
+      faculty_id: targetRejection?.faculty_id || targetRejection?.rejected_by,
+      faculty_name: targetRejection?.faculty_name || targetRejection?.rejected_by_name,
       created_at: new Date().toISOString(),
     };
 
@@ -7862,11 +9182,20 @@ export const Engine = {
       item.updated_at = new Date().toISOString();
       items[itemIdx] = item;
       set(STORAGE_KEYS.CLEARANCE_ITEMS, items);
+    } else if (targetRejection && targetRejectionIdx !== -1) {
+      rejections[targetRejectionIdx] = {
+        ...targetRejection,
+        payment_target_id: resolvedClearanceItemId,
+        payment_status: 'PENDING_REVIEW',
+        payment_submission_id: submission.id,
+      };
+      set(STORAGE_KEYS.REJECTIONS, rejections);
+      this.deriveRejectionPaymentAggregates(req, rejections);
     } else {
       req.attendance_shortage_payment_status = 'PENDING_REVIEW';
     }
 
-    req.status = this.syncOverallRequestStatus(req, items);
+    req.status = this.syncOverallRequestStatus(req, items, rejections);
     req.updated_at = new Date().toISOString();
     requests[reqIdx] = req;
     set(STORAGE_KEYS.REQUESTS, requests);
@@ -7881,7 +9210,7 @@ export const Engine = {
       {
         request_id: req.id,
         request_code: req.request_code,
-        amount: params.amount,
+        amount: cleanSubmittedAmount,
         authority: targetAuthority,
         department: deptName,
         transaction_reference: submission.transaction_reference,
@@ -7889,6 +9218,8 @@ export const Engine = {
         verification_status: 'PENDING_REVIEW',
       }
     );
+
+    const submittedAmtPhrase = cleanSubmittedAmount ? ` ₹${cleanSubmittedAmount}` : '';
 
     // Notify responsible department reviewer(s)
     if (targetAuthority === 'department' || targetAuthority === 'academic') {
@@ -7899,7 +9230,7 @@ export const Engine = {
         this.createNotification(
           fid,
           'Department Attendance Shortage Payment Submitted',
-          `${student?.full_name || 'Student'} (${student?.student_id || ''}) submitted ₹${params.amount} payment evidence for ${deptName} (${req.request_code}).`,
+          `${student?.full_name || 'Student'} (${student?.student_id || ''}) submitted${submittedAmtPhrase} payment evidence for ${deptName} (${req.request_code}).`,
           'action_required',
           '/faculty'
         );
@@ -7915,7 +9246,7 @@ export const Engine = {
         this.createNotification(
           h.id,
           'Department Payment Evidence Awaiting Verification',
-          `${student?.full_name || 'Student'} (${student?.student_id || ''}) submitted ₹${params.amount} for ${deptName} (${req.request_code}).`,
+          `${student?.full_name || 'Student'} (${student?.student_id || ''}) submitted${submittedAmtPhrase} payment evidence for ${deptName} (${req.request_code}).`,
           'action_required',
           '/hod'
         );
@@ -7938,7 +9269,7 @@ export const Engine = {
         this.createNotification(
           rev.id,
           `${targetAuthority.toUpperCase()} Payment Evidence Awaiting Verification`,
-          `${student?.full_name || 'Student'} (${student?.student_id || ''}) submitted ₹${params.amount} (${req.request_code}).`,
+          `${student?.full_name || 'Student'} (${student?.student_id || ''}) submitted${submittedAmtPhrase} payment evidence (${req.request_code}).`,
           'action_required',
           `/clearance/${targetAuthority}`
         );
@@ -7973,6 +9304,36 @@ export const Engine = {
         return this.isDepartmentMatch(reviewer.department_id || reviewer.department, req.department);
       }
       if (reviewer.role === 'faculty') {
+        if (submission.rejection_id || submission.subject_record_id) {
+          const allRejections = this.getRejections();
+          const matchedRej = submission.rejection_id
+            ? allRejections.find((r) => r.id === submission.rejection_id)
+            : allRejections.find(
+              (r) =>
+                r.request_id === req.id &&
+                r.authority_or_stage === 'faculty' &&
+                r.subject_record_id === submission.subject_record_id
+            );
+          const ownerFacultyId =
+            submission.faculty_id ||
+            matchedRej?.faculty_id ||
+            matchedRej?.rejected_by ||
+            (submission.subject_record_id
+              ? this.getSubjectAttendanceForStudent(req.student_id, req.id).find(
+                (s) => s.id === submission.subject_record_id
+              )?.faculty_id
+              : undefined);
+          if (!ownerFacultyId || ownerFacultyId !== reviewer.id) {
+            return false;
+          }
+          return this.isFacultyAuthorizedForStudentScope(
+            reviewer,
+            req.department,
+            matchedRej?.subject_name || submission.subject_name,
+            req
+          );
+        }
+
         const isAssigned =
           req.assigned_faculty_id === reviewer.id ||
           (req.assigned_faculty_ids && req.assigned_faculty_ids.includes(reviewer.id));
@@ -8072,21 +9433,49 @@ export const Engine = {
         );
       }
 
+      if (submission.verification_status === 'CONFIRMED') {
+        throw new Error(
+          'Duplicate Verification Blocked: This payment submission has already been verified and settled.'
+        );
+      }
+      if (submission.verification_status === 'REJECTED') {
+        throw new Error(
+          'Decision Blocked: This payment submission has already been rejected. Await a corrected payment resubmission from the student.'
+        );
+      }
+
       if (!params.confirm && (!params.remarks || !params.remarks.trim())) {
         throw new Error('A rejection reason is mandatory when rejecting payment evidence.');
       }
 
       const items = this.getClearanceItems();
+      const rejections = this.getRejections();
       const itemIdx = items.findIndex((i) => i.id === submission.clearance_item_id);
+      const targetRejIdx =
+        itemIdx === -1
+          ? rejections.findIndex(
+            (r) =>
+              (submission.rejection_id && r.id === submission.rejection_id) ||
+              (r.payment_target_id && r.payment_target_id === submission.clearance_item_id) ||
+              `rej-pay-${r.id}` === submission.clearance_item_id
+          )
+          : -1;
+      const targetRej = targetRejIdx !== -1 ? rejections[targetRejIdx] : undefined;
       const isDeptShortage =
         itemIdx === -1 &&
-        (submission.authority === 'department' || submission.authority === 'academic');
+        (Boolean(targetRej) ||
+          submission.authority === 'department' ||
+          submission.authority === 'academic');
 
       if (itemIdx === -1 && !isDeptShortage) {
         throw new Error('Clearance item not found');
       }
 
       const item = itemIdx !== -1 ? items[itemIdx] : undefined;
+      const verifiedAmtPhrase =
+        typeof submission.amount === 'number' && submission.amount > 0 ? ` of ₹${submission.amount}` : '';
+      const nowIso = new Date().toISOString();
+      let resolvedSubjectIdForAutoCheck: string | undefined;
 
       if (params.confirm) {
         submission.verification_status = 'CONFIRMED';
@@ -8094,28 +9483,180 @@ export const Engine = {
         submission.rejection_reason = undefined;
         submission.verified_by = params.reviewerId;
         submission.verified_by_name = reviewer.full_name;
-        submission.verified_at = new Date().toISOString();
+        submission.verified_at = nowIso;
 
-        // Rule 5 & Rule 9: Payment verification MUST NEVER automatically approve the student's clearance!
+        // Department desk payments (Library / Accounts / Lab): confirm payment only; keep separate staff approval
         if (item) {
           if (String(item.status || '').toUpperCase() !== 'APPROVED') {
             item.payment_status = 'CONFIRMED';
             item.status = 'PENDING';
             item.decision_cycle = (item.decision_cycle || 1) + 1;
-            item.remarks = `Payment of ₹${submission.amount} verified. Clearance returned to Pending for separate final approval.`;
-            item.updated_at = new Date().toISOString();
+            item.remarks = `Payment${verifiedAmtPhrase} verified. Clearance returned to Pending for separate final approval.`;
+            item.updated_at = nowIso;
             items[itemIdx] = item;
 
             if (item.authority === 'library') req.library_status = 'PENDING';
             if (item.authority === 'accounts') req.accounts_status = 'PENDING';
             if (item.authority === 'lab') req.lab_status = 'PENDING';
-            req.status = this.syncOverallRequestStatus(req, items);
+            req.status = this.syncOverallRequestStatus(req, items, rejections);
           }
+        } else if (targetRej && targetRejIdx !== -1) {
+          // Independent per-rejection payment resolution (1-to-1 strictly scoped to targetRej!)
+          if (targetRej.resolved || String(targetRej.payment_status || '').toUpperCase() === 'CONFIRMED') {
+            throw new Error(
+              `Duplicate Resolution Blocked: Rejection for "${targetRej.subject_name || 'this subject'}" is already resolved.`
+            );
+          }
+
+          rejections[targetRejIdx] = {
+            ...targetRej,
+            payment_status: 'CONFIRMED',
+            payment_submission_id: submission.id,
+            payment_verified_by: reviewer.id,
+            payment_verified_by_name: reviewer.full_name,
+            payment_verified_at: nowIso,
+            resolved: true,
+            resolved_at: nowIso,
+            resolved_by: reviewer.id,
+            resulting_status: 'RESOLVED_BY_PAYMENT',
+          };
+          set(STORAGE_KEYS.REJECTIONS, rejections);
+
+          const subjectRecords = this.getSubjectAttendanceRecords();
+          const targetSubIdx = subjectRecords.findIndex(
+            (s) =>
+              s.request_id === req.id &&
+              (s.id === (submission.subject_record_id || targetRej.subject_record_id))
+          );
+
+          if (targetSubIdx !== -1) {
+            const sub = subjectRecords[targetSubIdx];
+            resolvedSubjectIdForAutoCheck = sub.id;
+            if (sub.approval_status !== 'APPROVED') {
+              sub.approval_status = 'APPROVED';
+              sub.resolution_type = 'PAYMENT_VERIFIED';
+              sub.resolved_by_payment_id = submission.id;
+              sub.rejection_id = targetRej.id;
+              sub.approved_by = sub.faculty_id || reviewer.id;
+              sub.approved_by_name = sub.faculty_name || targetRej.rejected_by_name || reviewer.full_name;
+              sub.approved_at = nowIso;
+              sub.approval_remarks = `Shortage rejection resolved via verified payment (${submission.transaction_reference || submission.id}) verified by ${reviewer.full_name}.`;
+              sub.is_locked = true;
+              sub.updated_at = nowIso;
+              subjectRecords[targetSubIdx] = sub;
+              set(STORAGE_KEYS.SUBJECT_ATTENDANCE, subjectRecords);
+
+              const decisions = get<TeacherApprovalDecision[]>(STORAGE_KEYS.TEACHER_APPROVAL_DECISIONS, []);
+              const currentCycle = sub.decision_cycle || 1;
+              if (
+                !decisions.some(
+                  (d) =>
+                    d.subject_record_id === sub.id &&
+                    d.decision === 'APPROVE' &&
+                    (d.cycle ?? 1) === currentCycle
+                )
+              ) {
+                decisions.push({
+                  id: `tad-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+                  request_id: sub.request_id,
+                  subject_record_id: sub.id,
+                  subject_id: sub.subject_id,
+                  subject_name: sub.subject_name,
+                  faculty_id: sub.faculty_id,
+                  faculty_name: sub.faculty_name,
+                  decision: 'APPROVE',
+                  attendance_percentage: sub.attendance_percentage,
+                  classes_held: sub.classes_held,
+                  classes_conducted: sub.classes_held,
+                  classes_attended: sub.classes_attended,
+                  remarks: sub.approval_remarks,
+                  cycle: currentCycle,
+                  decided_at: nowIso,
+                  created_at: nowIso,
+                });
+                set(STORAGE_KEYS.TEACHER_APPROVAL_DECISIONS, decisions);
+              }
+
+              // Update THIS subject's task & teacher assignment independently without affecting other subjects
+              const tasks = this.getFacultyReviewTasks();
+              const matchedTask = tasks.find(
+                (t) =>
+                  t.request_id === sub.request_id &&
+                  t.faculty_id === sub.faculty_id &&
+                  t.task_type === 'subject_attendance' &&
+                  (!t.subject_name || t.subject_name.toLowerCase() === sub.subject_name.toLowerCase())
+              );
+              if (matchedTask) {
+                matchedTask.status = 'COMPLETED';
+                matchedTask.completed_at = nowIso;
+                set(STORAGE_KEYS.FACULTY_REVIEW_TASKS, tasks);
+              }
+
+              const reqAssignments = this.getRequestFacultyAssignments();
+              const teacherSubsForReq = subjectRecords.filter(
+                (r) => r.request_id === sub.request_id && r.faculty_id === sub.faculty_id
+              );
+              let assignChanged = false;
+              reqAssignments.forEach((a) => {
+                if (
+                  a.request_id === sub.request_id &&
+                  a.faculty_id === sub.faculty_id &&
+                  a.role === 'subject_attendance'
+                ) {
+                  if (a.subject_name && a.subject_name.toLowerCase() === sub.subject_name.toLowerCase()) {
+                    a.status = 'APPROVED';
+                  } else if (teacherSubsForReq.every((r) => r.approval_status === 'APPROVED')) {
+                    a.status = 'APPROVED';
+                  } else if (teacherSubsForReq.some((r) => r.approval_status === 'REJECTED')) {
+                    a.status = 'REJECTED';
+                  } else {
+                    a.status = 'REVIEWING';
+                  }
+                  a.updated_at = nowIso;
+                  assignChanged = true;
+                }
+              });
+              if (assignChanged) {
+                set(STORAGE_KEYS.REQUEST_FACULTY_ASSIGNMENTS, reqAssignments);
+              }
+            }
+          }
+
+          this.deriveRejectionPaymentAggregates(req, rejections);
+          req.faculty_remarks = `Payment${verifiedAmtPhrase} verified for "${targetRej.subject_name || submission.subject_name || 'subject'}" (${submission.transaction_reference || 'receipt verified'}).`;
+          req.status = this.syncOverallRequestStatus(req, items, rejections);
         } else {
           req.attendance_shortage_payment_status = 'CONFIRMED';
           req.faculty_status = 'PENDING';
           req.status = 'PENDING_FACULTY_REVIEW';
-          req.faculty_remarks = `Department payment of ₹${submission.amount} verified (${submission.transaction_reference || 'receipt verified'}). Separate academic review pending (attendance eligibility rules still apply).`;
+          req.faculty_remarks = `Department payment${verifiedAmtPhrase} verified (${submission.transaction_reference || 'receipt verified'}). Separate academic review pending (attendance eligibility rules still apply).`;
+
+          let legacyRejUpdated = false;
+          rejections.forEach((r, idx) => {
+            if (
+              r.request_id === req.id &&
+              r.authority_or_stage === 'faculty' &&
+              r.payment_required &&
+              !r.subject_record_id &&
+              !r.resolved
+            ) {
+              rejections[idx] = {
+                ...r,
+                payment_status: 'CONFIRMED',
+                payment_submission_id: submission.id,
+                payment_verified_by: reviewer.id,
+                payment_verified_by_name: reviewer.full_name,
+                payment_verified_at: nowIso,
+                resolved: true,
+                resolved_at: nowIso,
+                resolved_by: reviewer.id,
+              };
+              legacyRejUpdated = true;
+            }
+          });
+          if (legacyRejUpdated) {
+            set(STORAGE_KEYS.REJECTIONS, rejections);
+          }
 
           const subjectRecords = this.getSubjectAttendanceRecords();
           let reopenedShortageSubject = false;
@@ -8126,7 +9667,7 @@ export const Engine = {
                   ? 'AWAITING_APPROVAL'
                   : 'WAITING_FOR_ATTENDANCE';
               sub.decision_cycle = (sub.decision_cycle || 1) + 1;
-              sub.updated_at = new Date().toISOString();
+              sub.updated_at = nowIso;
               reopenedShortageSubject = true;
             }
           });
@@ -8134,12 +9675,14 @@ export const Engine = {
             set(STORAGE_KEYS.SUBJECT_ATTENDANCE, subjectRecords);
           }
         }
-        req.updated_at = new Date().toISOString();
+        req.updated_at = nowIso;
 
         this.createNotification(
           req.student_id,
-          'Payment Evidence Verified',
-          `Your payment evidence of ₹${submission.amount} for ${submission.department || submission.authority} (${req.request_code}) has been verified. Separate clearance review remains pending.`,
+          targetRej ? `Payment Verified — ${targetRej.subject_name || 'Subject Rejection Resolved'}` : 'Payment Evidence Verified',
+          targetRej
+            ? `Your payment evidence${verifiedAmtPhrase} for "${targetRej.subject_name}" (${req.request_code}) has been verified and that subject rejection is now resolved.`
+            : `Your payment evidence${verifiedAmtPhrase} for ${submission.department || submission.authority} (${req.request_code}) has been verified. Separate clearance review remains pending.`,
           'success',
           '/student'
         );
@@ -8150,23 +9693,31 @@ export const Engine = {
         submission.rejection_reason = cleanRejReason;
         submission.verified_by = params.reviewerId;
         submission.verified_by_name = reviewer.full_name;
-        submission.verified_at = new Date().toISOString();
+        submission.verified_at = nowIso;
 
         if (item) {
           item.payment_status = 'REJECTED';
-          item.updated_at = new Date().toISOString();
+          item.updated_at = nowIso;
           items[itemIdx] = item;
+        } else if (targetRej && targetRejIdx !== -1) {
+          rejections[targetRejIdx] = {
+            ...targetRej,
+            payment_status: 'REJECTED',
+            resolved: false,
+          };
+          set(STORAGE_KEYS.REJECTIONS, rejections);
+          this.deriveRejectionPaymentAggregates(req, rejections);
         } else {
           req.attendance_shortage_payment_status = 'REJECTED';
         }
 
-        req.status = this.syncOverallRequestStatus(req, items);
-        req.updated_at = new Date().toISOString();
+        req.status = this.syncOverallRequestStatus(req, items, rejections);
+        req.updated_at = nowIso;
 
         this.createNotification(
           req.student_id,
           'Payment Evidence Rejected',
-          `Your payment evidence of ₹${submission.amount} (${req.request_code}) was rejected: ${cleanRejReason}. Please re-upload valid evidence.`,
+          `Your payment evidence${verifiedAmtPhrase}${targetRej?.subject_name ? ` for ${targetRej.subject_name}` : ''} (${req.request_code}) was rejected: ${cleanRejReason}. Please re-upload valid evidence.`,
           'action_required',
           '/student'
         );
@@ -8197,8 +9748,36 @@ export const Engine = {
           request_id: req.id,
           request_code: req.request_code,
           department: submission.department || submission.authority,
+          rejection_id: targetRej?.id,
+          subject_name: targetRej?.subject_name || submission.subject_name,
         }
       );
+
+      if (params.confirm && targetRej && resolvedSubjectIdForAutoCheck) {
+        this.logAudit(
+          params.reviewerId,
+          reviewer.role,
+          'SUBJECT_REJECTION_RESOLVED_BY_PAYMENT',
+          'subject_attendance_records',
+          resolvedSubjectIdForAutoCheck,
+          { approval_status: 'REJECTED', rejection_id: targetRej.id },
+          {
+            approval_status: 'APPROVED',
+            resolution_type: 'PAYMENT_VERIFIED',
+            payment_submission_id: submission.id,
+            subject_name: targetRej.subject_name,
+            request_id: req.id,
+          },
+          {
+            userName: reviewer.full_name,
+            userIdentifier: reviewer.staff_id || reviewer.email,
+            department: submission.department,
+            summary: `Verified payment ${submission.id} resolved ${targetRej.subject_name} rejection on ${req.request_code}.`,
+          }
+        );
+        // Check if EVERY subject + rejection payment on this request is now resolved; auto-route!
+        this.evaluateAndFinalizeFacultyStageIfReady(req.id, reviewer.id);
+      }
 
       return submission;
     });
@@ -8405,6 +9984,7 @@ export const Engine = {
     const reopenedAuthorities: ('library' | 'accounts' | 'lab')[] = [];
     const subjectRecords = this.getSubjectAttendanceRecords();
     let reopenedRejectedSubject = false;
+    const reopenedSubjectFacultyIds: string[] = [];
 
     if (targetAuthority === 'library' || targetAuthority === 'accounts' || targetAuthority === 'lab') {
       const items = this.getClearanceItems();
@@ -8445,8 +10025,46 @@ export const Engine = {
         req.lab_status === 'APPROVED';
       req.status = prereqsOk ? 'HOD_REVIEW' : 'IN_REVIEW';
     } else {
+      const rejectedSubRecords = subjectRecords.filter(
+        (sub) => sub.request_id === requestId && sub.approval_status === 'REJECTED'
+      );
+      const paymentRequiringSubjectRejs = this.getRejections().filter(
+        (rej) =>
+          rej.request_id === requestId &&
+          rej.authority_or_stage === 'faculty' &&
+          rej.payment_required &&
+          !rej.resolved &&
+          String(rej.payment_status || 'PENDING_PAYMENT').toUpperCase() !== 'CONFIRMED' &&
+          rej.subject_record_id
+      );
+      const shortageRecordIds = new Set(paymentRequiringSubjectRejs.map((rej) => rej.subject_record_id!));
+      const hasNonPaymentRejectedSubject = rejectedSubRecords.some((sub) => !shortageRecordIds.has(sub.id));
+
+      const facShortagePayStatus = String(req.attendance_shortage_payment_status || 'NOT_REQUIRED').toUpperCase();
+      const hasUnpaidShortage =
+        paymentRequiringSubjectRejs.length > 0 ||
+        (Boolean(req.attendance_shortage_payment_required) &&
+          !['CONFIRMED', 'VERIFIED_BY_FACULTY', 'NOT_REQUIRED'].includes(facShortagePayStatus));
+
+      if (
+        targetAuthority === 'faculty' &&
+        hasUnpaidShortage &&
+        !hasNonPaymentRejectedSubject &&
+        (rejectedSubRecords.length > 0 || req.faculty_status === 'REJECTED')
+      ) {
+        throw new Error(
+          'Attendance shortage payment evidence must be uploaded and verified before resubmitting academic clearance.'
+        );
+      }
+
       subjectRecords.forEach((sub) => {
         if (sub.request_id === requestId && sub.approval_status === 'REJECTED') {
+          if (shortageRecordIds.has(sub.id)) {
+            return;
+          }
+          if (hasUnpaidShortage && !hasNonPaymentRejectedSubject) {
+            return;
+          }
           sub.approval_status =
             sub.status === 'ENTERED' && sub.attendance_percentage !== null
               ? 'AWAITING_APPROVAL'
@@ -8454,10 +10072,24 @@ export const Engine = {
           sub.decision_cycle = (sub.decision_cycle || 1) + 1;
           sub.updated_at = new Date().toISOString();
           reopenedRejectedSubject = true;
+          if (sub.faculty_id) reopenedSubjectFacultyIds.push(sub.faculty_id);
         }
       });
       if (reopenedRejectedSubject) {
         set(STORAGE_KEYS.SUBJECT_ATTENDANCE, subjectRecords);
+        const reqAssignments = this.getRequestFacultyAssignments();
+        reqAssignments.forEach((a) => {
+          if (
+            a.request_id === requestId &&
+            a.role === 'subject_attendance' &&
+            a.status === 'REJECTED' &&
+            reopenedSubjectFacultyIds.includes(a.faculty_id)
+          ) {
+            a.status = 'REVIEWING';
+            a.updated_at = new Date().toISOString();
+          }
+        });
+        set(STORAGE_KEYS.REQUEST_FACULTY_ASSIGNMENTS, reqAssignments);
       }
 
       if (targetAuthority === 'faculty' && req.faculty_status !== 'REJECTED' && !reopenedRejectedSubject) {
@@ -8465,11 +10097,12 @@ export const Engine = {
       }
 
       // Reopen ONLY affected clearances while preserving unaffected valid approvals!
-      if (req.faculty_status === 'REJECTED') {
+      if (req.faculty_status === 'REJECTED' && !hasUnpaidShortage) {
         req.faculty_status = 'PENDING';
-        req.status = 'PENDING_FACULTY_REVIEW';
+        req.status = this.syncOverallRequestStatus(req);
       } else if (reopenedRejectedSubject && req.faculty_status !== 'APPROVED') {
-        req.status = 'PENDING_FACULTY_REVIEW';
+        this.deriveRejectionPaymentAggregates(req);
+        req.status = this.syncOverallRequestStatus(req);
       } else if (req.hod_status === 'REJECTED' && !targetAuthority) {
         req.hod_status = 'PENDING';
         const prereqsOk =
@@ -8577,11 +10210,16 @@ export const Engine = {
     });
 
     if (reopenedRejectedSubject || targetAuthority === 'faculty') {
-      const targetFacIds = req.assigned_faculty_ids?.length
-        ? req.assigned_faculty_ids
-        : req.assigned_faculty_id
-          ? [req.assigned_faculty_id]
-          : [];
+      const targetFacIds = Array.from(
+        new Set([
+          ...reopenedSubjectFacultyIds,
+          ...(req.assigned_faculty_ids?.length
+            ? req.assigned_faculty_ids
+            : req.assigned_faculty_id
+              ? [req.assigned_faculty_id]
+              : []),
+        ])
+      );
       targetFacIds.forEach((fid) => {
         this.createNotification(
           fid,
@@ -8606,6 +10244,8 @@ export const Engine = {
         comments,
       }
     );
+
+    this.reconcileAndProgressWorkflow(requestId, studentId);
 
     return this.getRequestById(requestId)!;
   },

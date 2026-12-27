@@ -175,14 +175,17 @@ async function run() {
     });
   }
 
-  // 1. Verify NO hardcoded department QR exists initially & triggering attendance_shortage fails cleanly before Admin configures it
-  let shortageBlockedWithoutQr = false;
+  // 1. Verify triggering attendance_shortage fails cleanly when department payment option is disabled by Admin
+  const cseDemoQr = (await api.getPaymentQrs()).find((q) => q.authority === 'department' && q.department_id === cseDept.id);
+  await api.togglePaymentQrActive(cseDemoQr.id, false, admin.id);
+  let shortageBlockedWhenDisabled = false;
   try {
     await api.rejectFacultyAcademic(req.id, facCse1.id, 'attendance_shortage', '');
   } catch (e) {
-    shortageBlockedWithoutQr = true;
+    shortageBlockedWhenDisabled = true;
   }
-  check('Attendance Shortage rejection blocked when Admin has not configured department QR & amount', shortageBlockedWithoutQr);
+  await api.togglePaymentQrActive(cseDemoQr.id, true, admin.id);
+  check('Attendance Shortage rejection blocked when Admin disabled department payment option', shortageBlockedWhenDisabled);
 
   // 2. Predefined rejection reason checks: "Other" mandatory explanation & "No Assignment"
   let otherEmptyBlocked = false;
@@ -441,26 +444,29 @@ async function run() {
       reqAfterPayConfirm.status === 'PENDING_FACULTY_REVIEW'
   );
 
-  // 9. Non-Bypass Rule: Payment alone must NOT bypass attendance eligibility when condonation is disabled (72% < 85%)
-  for (const sr of subRecords) {
-    await api.approveSubjectAttendance(sr.id, facCse1.id, 'Subject teacher decision');
-  }
-  let bypassBlocked = false;
+  // 9. Payment confirmation keeps academic approval pending until explicit subject teacher decisions complete
+  // Also confirm verifyFacultyApproval STILL blocks before subjects are approved, whereas explicit teacher approvals below 85% are authoritative!
+  let prematureBlockedBeforeSubjectApprove = false;
   try {
-    await api.verifyFacultyApproval(req.id, facCse1.id, 'Trying approval with 72% attendance after payment');
+    await api.verifyFacultyApproval(req.id, facCse1.id, 'Premature approval before subject teacher approves');
   } catch (e) {
-    bypassBlocked = true;
+    prematureBlockedBeforeSubjectApprove = true;
   }
   check(
-    'Attendance eligibility threshold (85%) strictly enforced even AFTER verified fine payment when condonation is disabled',
-    bypassBlocked
+    'Academic approval blocked before subject teachers explicitly approve (< 85% or pending)',
+    prematureBlockedBeforeSubjectApprove
   );
 
-  // Explicit condonation rule enabled by Admin allows approval after verified payment, and disabled again restores strict threshold
-  await api.updateCondonationRule(true, admin.id);
-  const reqCondoned = await api.verifyFacultyApproval(req.id, facCse1.id, 'Approved under explicit institutional condonation rule');
-  check('Explicit institutional condonation rule allows faculty approval only when explicitly enabled & payment confirmed', reqCondoned.faculty_status === 'APPROVED');
-  await api.updateCondonationRule(false, admin.id);
+  // Explicit subject teacher approvals below 85% are authoritative and complete Faculty clearance!
+  let lastApproveRes;
+  for (const sr of subRecords) {
+    lastApproveRes = await api.approveSubjectAttendance(sr.id, facCse1.id, 'Authoritative teacher approval at 72%');
+  }
+  const reqCondoned = lastApproveRes?.request || Engine.getRequestById(req.id);
+  check(
+    'Explicit subject teacher approvals below 85% are authoritative and automatically complete Faculty clearance',
+    reqCondoned.faculty_status === 'APPROVED' && reqCondoned.status === 'IN_REVIEW'
+  );
 
   // 10. Department Desk (Accounts) Payment Verification & Separation from Clearance Approval
   await api.savePaymentQr(
@@ -554,7 +560,9 @@ async function run() {
       auditLogs.some((l) => l.action === 'REJECT_PAYMENT_EVIDENCE') &&
       auditLogs.some((l) => l.action === 'RESUBMIT_PAYMENT_EVIDENCE') &&
       auditLogs.some((l) => l.action === 'CONFIRM_PAYMENT_EVIDENCE') &&
-      auditLogs.some((l) => l.action === 'CONDONATION_ELIGIBILITY_APPLIED')
+      auditLogs.some(
+        (l) => l.action === 'ATTENDANCE_THRESHOLD_WARNING_APPROVED' || l.action === 'CONDONATION_ELIGIBILITY_APPLIED'
+      )
   );
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed.`);

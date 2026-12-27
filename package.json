@@ -31,7 +31,14 @@
     "verify:multi-teachers-same-subject": "npx tsx scripts/verify_multi_teachers_same_subject.mjs",
     "verify:faculty-scope": "npx tsx scripts/verify_faculty_dashboard_teacher_scope.mjs",
     "verify:self-assign-hod": "npx tsx scripts/verify_faculty_self_assignment_and_hod_teaching.mjs",
-    "verify:subject-creation": "npx tsx scripts/verify_subject_creation_requests.mjs"
+    "verify:subject-creation": "npx tsx scripts/verify_subject_creation_requests.mjs",
+    "verify:flexible-subject-teachers": "npx tsx scripts/verify_flexible_subject_and_cross_dept_teachers.mjs",
+    "verify:faculty-no-remarks": "npx tsx scripts/verify_faculty_remove_remarks.mjs",
+    "verify:rejection-qr-permissions": "npx tsx scripts/verify_faculty_rejection_and_qr_permissions.mjs",
+    "verify:optional-payment-amount": "npx tsx scripts/verify_remove_payment_amount_requirement.mjs",
+    "verify:auto-progression-payments": "npx tsx scripts/verify_auto_progression_and_multi_payments.mjs",
+    "verify:authoritative-attendance": "npx tsx scripts/verify_authoritative_teacher_attendance.mjs",
+    "verify:permanent-workflow-resume": "npx tsx scripts/verify_permanent_workflow_progression_and_resume.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

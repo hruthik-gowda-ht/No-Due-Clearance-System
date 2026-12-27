@@ -137,6 +137,15 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({
   useEffect(() => {
     if (user && (user.role === meta.role || user.role === 'admin')) {
       loadData();
+      const handleSync = () => {
+        loadData(true);
+      };
+      window.addEventListener('storage', handleSync);
+      window.addEventListener('focus', handleSync);
+      return () => {
+        window.removeEventListener('storage', handleSync);
+        window.removeEventListener('focus', handleSync);
+      };
     } else {
       setIsLoading(false);
     }
@@ -168,9 +177,9 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({
     return api.processLabDecision(params);
   };
 
-  const loadData = async () => {
+  const loadData = async (silent = false) => {
     try {
-      setIsLoading(true);
+      if (!silent) setIsLoading(true);
       const data = await loadByAuthority(user?.id);
       const safeItems = Array.isArray(data?.items)
         ? data.items.filter((i: ClearanceItem) => i.authority === authority)
@@ -201,7 +210,7 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({
     } catch (err) {
       console.error('Failed to load clearance data:', err);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   };
 
@@ -409,7 +418,9 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({
                         {item.payment_required ? (
                           <div className="space-y-0.5">
                             <span className="font-mono font-bold text-amber-400 text-xs">
-                              ₹ {item.payment_amount?.toFixed(2)}
+                              {typeof item.payment_amount === 'number' && item.payment_amount > 0
+                                ? `₹ ${item.payment_amount.toFixed(2)}`
+                                : 'Receipt & UTR Required'}
                             </span>
                             <div className="text-[10px]">
                               <StatusBadge status={item.payment_status} type="payment" size="sm" />
@@ -566,6 +577,49 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({
           </button>
         </div>
       )}
+
+      {/* Read-Only Active Payment QR View (Central Accounts/Library managed by Admin; Lab managed by Department HOD / Admin) */}
+      {(activeQr || availableQrs[0]) && (() => {
+        const displayQr = activeQr || availableQrs[0];
+        const isDemo = Boolean(displayQr.is_demo || (displayQr.upi_id && displayQr.upi_id.toLowerCase().endsWith('@test.invalid')));
+        const managerLabel =
+          authority === 'lab'
+            ? 'Managed by Department HOD / Admin (Read-Only)'
+            : 'Managed by System Admin (Read-Only)';
+        return (
+          <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="p-2 bg-white rounded-xl flex-shrink-0">
+                {displayQr.qr_image_url ? (
+                  <img
+                    src={displayQr.qr_image_url}
+                    alt={`${authority} QR`}
+                    className="w-16 h-16 object-contain"
+                  />
+                ) : (
+                  <QrCode className="w-10 h-10 text-slate-400" />
+                )}
+              </div>
+              <div className="space-y-1 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-slate-100">{displayQr.title}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-semibold text-slate-300 inline-flex items-center gap-1">
+                    <Lock className="w-3 h-3 text-slate-400" />
+                    {managerLabel}
+                  </span>
+                  {isDemo && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[10px] font-extrabold text-amber-300">
+                      {displayQr.demo_banner || 'TEST QR – NOT VALID FOR PAYMENT'}
+                    </span>
+                  )}
+                </div>
+                <p className="font-mono text-[11px] text-blue-300">UPI / Desk ID: {displayQr.upi_id}</p>
+                <p className="text-[11px] text-slate-400 line-clamp-2">{displayQr.instructions}</p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Tabs: Clearance Queue vs Payment Verification Review */}
       <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
@@ -773,7 +827,7 @@ export const ClearanceDashboard: React.FC<ClearanceDashboardProps> = ({
                           <p className="text-slate-400 text-[11px]">{sub.department || authority.toUpperCase()}</p>
                         </td>
                         <td className="p-4 font-mono font-bold text-emerald-400 text-sm">
-                          ₹ {sub.amount.toFixed(2)}
+                          {typeof sub.amount === 'number' && sub.amount > 0 ? `₹ ${sub.amount.toFixed(2)}` : 'Receipt Uploaded'}
                         </td>
                         <td className="p-4 font-mono text-slate-300">
                           {sub.transaction_reference || 'N/A'}

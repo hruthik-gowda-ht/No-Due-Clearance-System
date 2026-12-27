@@ -22,9 +22,13 @@ export interface PaymentUploadTarget {
   clearanceItemId: string;
   requestId?: string;
   requestCode?: string;
+  rejectionId?: string;
+  subjectRecordId?: string;
+  subjectName?: string;
+  facultyName?: string;
   authorityLabel: string;
   departmentName?: string;
-  paymentAmount: number;
+  paymentAmount?: number;
   paymentQr?: PaymentQrConfig;
   paymentInstructions?: string;
   paymentStatus?: string;
@@ -41,8 +45,10 @@ interface PaymentUploadModalProps {
   onSubmit: (params: {
     clearanceItemId: string;
     requestId?: string;
+    rejectionId?: string;
+    subjectRecordId?: string;
     studentId: string;
-    amount: number;
+    amount?: number;
     screenshotUrl: string;
     transactionReference?: string;
     notes?: string;
@@ -79,7 +85,10 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
   const resolvedId = target?.clearanceItemId || item!.id;
   const resolvedRequestId = target?.requestId || item?.request_id;
   const qr = target?.paymentQr || item?.payment_qr;
-  const amount = target?.paymentAmount ?? item?.payment_amount ?? 0;
+  const rawConfiguredAmount = target?.paymentAmount ?? item?.payment_amount;
+  const hasConfiguredAmount =
+    typeof rawConfiguredAmount === 'number' && Number.isFinite(rawConfiguredAmount) && rawConfiguredAmount > 0;
+  const amount = hasConfiguredAmount ? rawConfiguredAmount : undefined;
   const instructions =
     target?.paymentInstructions ||
     item?.payment_instructions ||
@@ -148,6 +157,8 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
       await onSubmit({
         clearanceItemId: resolvedId,
         requestId: resolvedRequestId,
+        rejectionId: target?.rejectionId,
+        subjectRecordId: target?.subjectRecordId,
         studentId,
         amount,
         screenshotUrl: screenshotDataUrl,
@@ -177,6 +188,8 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
               </h3>
               <p className="text-xs text-slate-400">
                 {authorityLabel}
+                {target?.subjectName ? ` • Subject: ${target.subjectName}` : ''}
+                {target?.facultyName ? ` (${target.facultyName})` : ''}
                 {departmentName ? ` • ${departmentName}` : ''}
                 {paymentStatus ? ` • Status: ${formatPaymentStatusLabel(paymentStatus)}` : ''}
               </p>
@@ -225,12 +238,19 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
                 </p>
               </div>
             ) : qr.qr_image_url && qr.qr_image_url.trim() ? (
-              <div className="p-3 bg-white rounded-xl shadow-lg">
-                <img
-                  src={qr.qr_image_url}
-                  alt="Institutional Payment QR Code"
-                  className="w-44 h-44 object-contain"
-                />
+              <div className="space-y-2 flex flex-col items-center">
+                {(qr.is_demo || qr.upi_id?.toLowerCase().endsWith('@test.invalid')) && (
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-extrabold tracking-wide">
+                    {qr.demo_banner || 'TEST QR – NOT VALID FOR PAYMENT'}
+                  </span>
+                )}
+                <div className="p-3 bg-white rounded-xl shadow-lg">
+                  <img
+                    src={qr.qr_image_url}
+                    alt="Institutional Payment QR Code"
+                    className="w-44 h-44 object-contain"
+                  />
+                </div>
               </div>
             ) : (
               <div className="p-5 rounded-xl bg-slate-950 border border-amber-500/40 text-xs text-amber-200 space-y-1.5">
@@ -248,9 +268,11 @@ export const PaymentUploadModal: React.FC<PaymentUploadModalProps> = ({
                 <span className="font-semibold text-slate-200">{departmentName || authorityLabel}</span>
               </div>
               <div className="flex items-center justify-between pt-1 border-t border-slate-700/70">
-                <span className="text-slate-400 text-[11px]">Applicable Amount</span>
-                <span className="text-lg font-bold text-emerald-400 font-mono">
-                  ₹ {amount.toFixed(2)}
+                <span className="text-slate-400 text-[11px]">
+                  {amount ? 'Applicable Amount' : 'Payment Evidence'}
+                </span>
+                <span className="text-sm sm:text-base font-bold text-emerald-400 font-mono">
+                  {amount ? `₹ ${amount.toFixed(2)}` : 'Upload Receipt & UTR'}
                 </span>
               </div>
             </div>

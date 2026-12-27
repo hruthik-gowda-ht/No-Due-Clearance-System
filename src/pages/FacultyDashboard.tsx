@@ -91,25 +91,33 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   const [decisionRemarks, setDecisionRemarks] = useState('');
   const [decisionModalError, setDecisionModalError] = useState<string | null>(null);
   const [processingSubjectId, setProcessingSubjectId] = useState<string | null>(null);
+  const [isSubmittingDecision, setIsSubmittingDecision] = useState<boolean>(false);
 
   // Inline subject attendance edit state
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [editClassesHeld, setEditClassesHeld] = useState<number | string>('');
   const [editClassesAttended, setEditClassesAttended] = useState<number | string>('');
-  const [editSubjectRemarks, setEditSubjectRemarks] = useState<string>('');
 
   const [notificationMsg, setNotificationMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    if (user) {
-      loadData();
-    }
+    if (!user) return;
+    loadData();
+    const handleSync = () => {
+      loadData(true);
+    };
+    window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleSync);
+    return () => {
+      window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleSync);
+    };
   }, [user]);
 
-  const loadData = async () => {
+  const loadData = async (silent = false) => {
     if (!user) return;
     try {
-      setIsLoading(true);
+      if (!silent) setIsLoading(true);
       const [data, thresh, deptQr] = await Promise.all([
         api.getFacultyDashboardData(user.id),
         api.getAttendanceThreshold(),
@@ -133,7 +141,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
     } catch (err) {
       console.error('Failed to load faculty dashboard:', err);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   };
 
@@ -245,7 +253,6 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         subjectRecordId: sub.id,
         classesHeld: check.held,
         classesAttended: check.attended,
-        remarks: editSubjectRemarks.trim() || undefined,
         facultyId: user.id,
       });
 
@@ -302,8 +309,9 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   };
 
   const handleConfirmSubjectDecision = async () => {
-    if (!user || !decisionModalSub) return;
+    if (!user || !decisionModalSub || isSubmittingDecision) return;
     try {
+      setIsSubmittingDecision(true);
       setNotificationMsg(null);
       setDecisionModalError(null);
       if (decisionType === 'REJECT') {
@@ -351,6 +359,11 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
       const msg = err.message || 'Operation failed.';
       setDecisionModalError(msg);
       setNotificationMsg({ type: 'error', text: msg });
+      if (msg.includes('already Rejected') || msg.includes('already Approved')) {
+        await loadData();
+      }
+    } finally {
+      setIsSubmittingDecision(false);
     }
   };
 
@@ -503,13 +516,12 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-900/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
                   <tr>
-                    <th className="p-4">Student</th>
-                    <th className="p-4">Subject &amp; Teacher</th>
-                    <th className="p-4">Entry Status</th>
-                    <th className="p-4">Attendance Value</th>
-                    <th className="p-4">Approval Status</th>
-                    <th className="p-4">Remarks</th>
-                    <th className="p-4 text-right">{mode === 'pending' ? 'Actions' : 'Status'}</th>
+                    <th className="p-4 w-[18%]">Student</th>
+                    <th className="p-4 w-[22%]">Subject &amp; Teacher</th>
+                    <th className="p-4 w-[13%]">Entry Status</th>
+                    <th className="p-4 w-[19%]">Attendance Value</th>
+                    <th className="p-4 w-[14%]">Approval Status</th>
+                    <th className="p-4 w-[14%] text-right">{mode === 'pending' ? 'Actions' : 'Status'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
@@ -539,16 +551,16 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
 
     return (
       <tr key={sub.id} className="hover:bg-slate-800/30 transition">
-        <td className="p-4">
+        <td className="p-4 align-middle">
           <p className="font-bold text-slate-200">{student?.full_name || 'Student'}</p>
           <p className="font-mono text-slate-400 text-[11px]">{student?.student_id || sub.student_id}</p>
         </td>
-        <td className="p-4">
+        <td className="p-4 align-middle">
           <p className="font-semibold text-slate-200">{sub.subject_name}</p>
           <p className="text-slate-500 text-[11px]">Sem {sub.semester} ({sub.academic_year})</p>
           <p className="text-[10px] text-indigo-400 mt-0.5">Teacher: {sub.faculty_name}</p>
         </td>
-        <td className="p-4">
+        <td className="p-4 align-middle whitespace-nowrap">
           {isEntered ? (
             <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
               ENTERED
@@ -559,7 +571,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             </span>
           )}
         </td>
-        <td className="p-4 font-mono font-bold">
+        <td className="p-4 font-mono font-bold align-middle">
           {isEditing ? (
             <div className="space-y-1.5 min-w-[220px]">
               <div className="grid grid-cols-2 gap-2">
@@ -596,15 +608,22 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               <div className="flex items-center justify-between text-[11px] pt-0.5">
                 <span className="text-slate-400 text-[10px]">Calculated:</span>
                 {inlineCountsCheck?.valid ? (
-                  <span
-                    className={`font-mono font-bold text-xs px-2 py-0.5 rounded ${
-                      (inlineCountsCheck.percentage ?? 0) >= threshold
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                    }`}
-                  >
-                    {(inlineCountsCheck.percentage ?? 0).toFixed(2)}%
-                  </span>
+                  <div className="text-right">
+                    <span
+                      className={`font-mono font-bold text-xs px-2 py-0.5 rounded ${
+                        (inlineCountsCheck.percentage ?? 0) >= threshold
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                      }`}
+                    >
+                      {(inlineCountsCheck.percentage ?? 0).toFixed(2)}%
+                    </span>
+                    {(inlineCountsCheck.percentage ?? 0) < threshold && (
+                      <span className="block text-[9px] text-amber-400 mt-0.5 font-medium">
+                        Warning: &lt;{threshold}% (Approve/Reject allowed)
+                      </span>
+                    )}
+                  </div>
                 ) : (
                   <span
                     className={`text-[10px] ${
@@ -618,12 +637,17 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             </div>
           ) : isEntered ? (
             <div>
-              <span className={sub.attendance_percentage! >= threshold ? 'text-emerald-400 text-sm' : 'text-rose-400 text-sm'}>
+              <span className={sub.attendance_percentage! >= threshold ? 'text-emerald-400 text-sm' : 'text-amber-400 text-sm'}>
                 {sub.attendance_percentage}%
               </span>
               {(typeof sub.classes_held === 'number' || typeof (sub as any).classes_conducted === 'number') && typeof sub.classes_attended === 'number' && (
                 <span className="text-[10px] text-slate-500 block font-normal">
                   {sub.classes_attended} / {sub.classes_held ?? (sub as any).classes_conducted} classes
+                </span>
+              )}
+              {sub.attendance_percentage! < threshold && (
+                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9px] font-semibold">
+                  Warning: Below {threshold}% (Teacher may approve)
                 </span>
               )}
             </div>
@@ -633,7 +657,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             </span>
           )}
         </td>
-        <td className="p-4">
+        <td className="p-4 align-middle">
           {isApproved ? (
             <div className="space-y-1">
               <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold inline-flex items-center gap-1">
@@ -668,22 +692,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             </span>
           )}
         </td>
-        <td className="p-4">
-          {isEditing ? (
-            <input
-              type="text"
-              placeholder="Remarks..."
-              value={editSubjectRemarks}
-              onChange={(e) => setEditSubjectRemarks(e.target.value)}
-              className="w-full px-2 py-1 rounded bg-slate-900 border border-indigo-500 text-slate-100 text-xs"
-            />
-          ) : (
-            <span className="text-slate-400 italic">
-              {sub.approval_remarks || sub.rejection_remarks || sub.remarks || '—'}
-            </span>
-          )}
-        </td>
-        <td className="p-4 text-right">
+        <td className="p-4 text-right align-middle whitespace-nowrap">
           {isEditing ? (
             <div className="flex items-center justify-end gap-2">
               <button
@@ -740,7 +749,6 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                               : ''
                           );
                           setEditClassesAttended(sub.classes_attended !== undefined ? String(sub.classes_attended) : '');
-                          setEditSubjectRemarks(sub.remarks || '');
                         }}
                         className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-indigo-600 transition"
                         title="Enter / Edit Attendance"
@@ -762,6 +770,8 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                           ? 'Approval blocked: Enter and save valid attendance first.'
                           : isApproved
                           ? 'Attendance already approved by subject teacher.'
+                          : sub.attendance_percentage !== null && sub.attendance_percentage < threshold
+                          ? `Below ${threshold}% warning — teacher decision is authoritative; click to approve without payment`
                           : 'Approve attendance directly for this subject'
                       }
                       className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
@@ -1137,16 +1147,16 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                         displayAttendancePct !== undefined &&
                         displayAttendancePct >= threshold;
                       const isMySubjectsAllApproved = myTotal === 0 || myApprovedCount === myTotal;
-                      const canApproveAcademic = hasAttendanceEntered && isEligible && isMySubjectsAllApproved;
+                      const canApproveAcademic = hasAttendanceEntered && isMySubjectsAllApproved;
                       const myStatus = getMyStatusForRequest(req);
 
                       let approveTitle = 'Approve Academic Verification';
                       if (!hasAttendanceEntered) {
                         approveTitle = 'Approval blocked: Enter valid attendance for your assigned subjects first.';
-                      } else if (!isEligible) {
-                        approveTitle = `Blocked: Attendance ${displayAttendancePct}% is below ${threshold}% threshold`;
                       } else if (!isMySubjectsAllApproved) {
                         approveTitle = `Approval blocked: Complete attendance approval for all ${myTotal} assigned subjects (${myApprovedCount}/${myTotal} approved).`;
+                      } else if (!isEligible) {
+                        approveTitle = `Approve Academic Verification (Warning: Attendance ${displayAttendancePct}% is below ${threshold}% threshold — teacher decision is authoritative)`;
                       }
 
                       return (
@@ -1215,11 +1225,11 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                             {hasAttendanceEntered ? (
                               isEligible ? (
                                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
-                                  ELIGIBLE
+                                  ELIGIBLE (≥{threshold}%)
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">
-                                  NOT ELIGIBLE
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
+                                  WARNING (&lt;{threshold}%)
                                 </span>
                               )
                             ) : (
@@ -1393,9 +1403,14 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                         <td className="p-4">
                           <p className="font-mono font-bold text-blue-300">{sub.request_code || sub.request_id}</p>
                           <p className="text-slate-400 text-[11px]">{sub.department || user.department}</p>
+                          {sub.subject_name && (
+                            <p className="text-[11px] text-amber-300 font-semibold mt-0.5">
+                              Subject: {sub.subject_name}
+                            </p>
+                          )}
                         </td>
                         <td className="p-4 font-mono font-bold text-emerald-400 text-sm">
-                          ₹ {sub.amount.toFixed(2)}
+                          {typeof sub.amount === 'number' && sub.amount > 0 ? `₹ ${sub.amount.toFixed(2)}` : 'Receipt Uploaded'}
                         </td>
                         <td className="p-4 font-mono text-slate-300">
                           {sub.transaction_reference || 'N/A'}
@@ -1689,7 +1704,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                 <h3 className="text-sm font-bold text-slate-100">My Subject Attendance Standings</h3>
               </div>
               <span className="text-[11px] text-slate-400 font-mono">
-                Mandatory Threshold: min {threshold}%
+                Informational Threshold: {threshold}% (Below {threshold}% displays warning; teacher decision is authoritative)
               </span>
             </div>
 
@@ -1776,11 +1791,11 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                           {hasEntered ? (
                             isEligible ? (
                               <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
-                                ELIGIBLE
+                                ELIGIBLE (≥{threshold}%)
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">
-                                SHORTAGE (&lt;{threshold}%)
+                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
+                                WARNING (&lt;{threshold}%)
                               </span>
                             )
                           ) : (
@@ -1933,8 +1948,12 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                 {subjectRejectionCategory === 'attendance_shortage' && (() => {
                   const activeCommonImg = commonQr && commonQr.is_active && commonQr.qr_image_url?.trim() ? commonQr.qr_image_url : '';
                   const effectiveImg = activeCommonImg || departmentQr?.qr_image_url || '';
-                  const amt = departmentQr ? (departmentQr.payment_amount ?? departmentQr.default_amount ?? 0) : 0;
-                  const ready = Boolean(departmentQr && departmentQr.is_active && effectiveImg.trim() && amt > 0);
+                  const ready = Boolean(departmentQr && departmentQr.is_active && effectiveImg.trim());
+                  const qrIsDemo = Boolean(
+                    !activeCommonImg &&
+                      departmentQr &&
+                      (departmentQr.is_demo || departmentQr.upi_id?.toLowerCase().endsWith('@test.invalid'))
+                  );
                   return (
                     <div
                       className={`p-3 rounded-xl border text-xs ${
@@ -1949,12 +1968,12 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                       </p>
                       {ready ? (
                         <p className="text-[11px] mt-1">
-                          Uses institutional QR ({activeCommonImg ? commonQr!.upi_id : departmentQr?.upi_id}) for configured fine of{' '}
-                          <strong>₹ {Number(amt).toFixed(2)}</strong>.
+                          Student will be prompted with the active institutional QR ({activeCommonImg ? commonQr!.upi_id : departmentQr?.upi_id}) to upload a payment screenshot and UTR reference.
+                          {qrIsDemo && ' (TEST QR – NOT VALID FOR PAYMENT)'}
                         </p>
                       ) : (
                         <p className="text-[11px] mt-1">
-                          Ensure HOD uploaded the common payment QR (or Admin uploaded a department QR) and Admin set a positive fine amount for this department.
+                          Ensure HOD uploaded the common payment QR (or Admin/HOD uploaded and enabled the department QR).
                         </p>
                       )}
                     </div>
@@ -1984,8 +2003,9 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
               <button
                 type="button"
+                disabled={isSubmittingDecision}
                 onClick={() => setDecisionModalSub(null)}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white text-xs font-semibold"
+                className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1993,21 +2013,29 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                 type="button"
                 onClick={handleConfirmSubjectDecision}
                 disabled={
-                  decisionType === 'REJECT'
+                  isSubmittingDecision ||
+                  (decisionType === 'REJECT'
                     ? !subjectRejectionCategory || (subjectRejectionCategory === 'other' && !decisionRemarks.trim())
-                    : !decisionRemarks.trim()
+                    : !decisionRemarks.trim())
                 }
                 className={`px-4 py-1.5 rounded-xl text-white text-xs font-bold shadow-md transition ${
-                  decisionType === 'REJECT'
+                  isSubmittingDecision ||
+                  (decisionType === 'REJECT'
                     ? !subjectRejectionCategory || (subjectRejectionCategory === 'other' && !decisionRemarks.trim())
-                      ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
-                      : 'bg-rose-600 hover:bg-rose-500'
-                    : !decisionRemarks.trim()
+                    : !decisionRemarks.trim())
                     ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
+                    : decisionType === 'REJECT'
+                    ? 'bg-rose-600 hover:bg-rose-500'
                     : 'bg-purple-600 hover:bg-purple-500'
                 }`}
               >
-                {decisionType === 'REJECT' ? 'Confirm Rejection' : 'Request Correction'}
+                {isSubmittingDecision
+                  ? decisionType === 'REJECT'
+                    ? 'Submitting Rejection...'
+                    : 'Submitting...'
+                  : decisionType === 'REJECT'
+                  ? 'Confirm Rejection'
+                  : 'Request Correction'}
               </button>
             </div>
           </div>

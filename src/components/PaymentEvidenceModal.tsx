@@ -181,10 +181,21 @@ export const PaymentEvidenceModal: React.FC<PaymentEvidenceModalProps> = ({
                   {submission.department || submission.authority.toUpperCase()}
                 </span>
               </div>
+              {submission.subject_name && (
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                  <span className="text-slate-400">Rejected Subject:</span>
+                  <span className="font-semibold text-amber-300">
+                    {submission.subject_name}
+                    {submission.faculty_name ? ` (${submission.faculty_name})` : ''}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="text-slate-400">Submitted Amount:</span>
                 <span className="font-mono text-base font-bold text-emerald-400">
-                  ₹ {submission.amount.toFixed(2)}
+                  {typeof submission.amount === 'number' && submission.amount > 0
+                    ? `₹ ${submission.amount.toFixed(2)}`
+                    : 'As per uploaded receipt'}
                 </span>
               </div>
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -217,7 +228,16 @@ export const PaymentEvidenceModal: React.FC<PaymentEvidenceModalProps> = ({
             </div>
 
             <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-[11px] text-amber-200/90 leading-relaxed">
-              <strong>Workflow Separation Rule:</strong> Confirming payment marks only the payment as verified. It does <strong>not</strong> automatically approve clearance or bypass attendance eligibility requirements.
+              {submission.rejection_id || submission.subject_record_id ? (
+                <>
+                  <strong>Per-Rejection Settlement Rule:</strong> Confirming this payment resolves ONLY the linked rejection for{' '}
+                  <strong>{submission.subject_name || 'this subject'}</strong> and never affects other teachers&apos; subjects. Once every required subject task is approved or settled, Library, Accounts &amp; Lab open automatically.
+                </>
+              ) : (
+                <>
+                  <strong>Workflow Separation Rule:</strong> Confirming payment marks only the payment as verified. It does <strong>not</strong> automatically approve clearance or bypass attendance eligibility requirements.
+                </>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-1">

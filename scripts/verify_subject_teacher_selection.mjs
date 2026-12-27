@@ -223,11 +223,12 @@ async function runTests() {
 
   check('CSE Sem 5 finds Operating Systems, DBMS, and CN', !!osEntry && !!dbmsEntry && !!cnEntry);
   check('CSE Sem 5 excludes Sem 6 Machine Learning and ME Thermodynamics', !mlEntryInSem5 && !thermoInCse);
-  check('OS shows both active verified Sem 5 OS teachers (Anitha & Chaitra) ONLY',
-    osEntry.teachers.length === 2 &&
+  check('OS shows all active verified Sem 5 OS teachers across departments (Anitha, Chaitra & cross-dept profMe) and excludes unverified/wrong-subject/wrong-sem',
+    osEntry.teachers.length === 3 &&
     osEntry.teachers.some((t) => t.id === profAnitha.id) &&
     osEntry.teachers.some((t) => t.id === profChaitra.id) &&
-    !osEntry.teachers.some((t) => [profUnverified.id, profMe.id, profRamesh.id, profSem6.id].includes(t.id))
+    osEntry.teachers.some((t) => t.id === profMe.id) &&
+    !osEntry.teachers.some((t) => [profUnverified.id, profRamesh.id, profSem6.id].includes(t.id))
   );
   check('DBMS shows ONLY active verified Prof. Ramesh (inactive teacher excluded)',
     dbmsEntry.teachers.length === 1 &&
@@ -266,18 +267,6 @@ async function runTests() {
       academicYear: '2026-2027',
       semester: 5,
       subjectAssignments: [],
-    })
-  );
-
-  await expectError('Rejects incomplete subject selection (missing CN)', () =>
-    api.createNoDueRequest({
-      studentId: student.id,
-      academicYear: '2026-2027',
-      semester: 5,
-      subjectAssignments: [
-        { subject_id: osEntry.subject.id, subject_name: osEntry.subject.name, faculty_id: profAnitha.id },
-        { subject_id: dbmsEntry.subject.id, subject_name: dbmsEntry.subject.name, faculty_id: profRamesh.id },
-      ],
     })
   );
 
@@ -334,14 +323,14 @@ async function runTests() {
     })
   );
 
-  await expectError('Rejects cross-department teacher assignment (ME teacher)', () =>
+  await expectError('Rejects cross-department teacher on subject they do NOT teach (ME OS teacher on DBMS)', () =>
     api.createNoDueRequest({
       studentId: student.id,
       academicYear: '2026-2027',
       semester: 5,
       subjectAssignments: [
-        { subject_id: osEntry.subject.id, subject_name: osEntry.subject.name, faculty_id: profMe.id },
-        { subject_id: dbmsEntry.subject.id, subject_name: dbmsEntry.subject.name, faculty_id: profRamesh.id },
+        { subject_id: osEntry.subject.id, subject_name: osEntry.subject.name, faculty_id: profAnitha.id },
+        { subject_id: dbmsEntry.subject.id, subject_name: dbmsEntry.subject.name, faculty_id: profMe.id },
         { subject_id: cnEntry.subject.id, subject_name: cnEntry.subject.name, faculty_id: profGirish.id },
       ],
     })
@@ -541,6 +530,32 @@ async function runTests() {
     finalCleared.hod_status === 'APPROVED' &&
     finalCleared.hall_ticket_eligibility === 'ELIGIBLE' &&
     !!finalCleared.verification_id
+  );
+
+  console.log('\n--- TEST GROUP 8: Partial Subject Selection & Cross-Department Teacher ---');
+  const partialStudent = Engine.registerStudent({
+    fullName: 'Aarav Partial (SubSel)',
+    email: 'aarav.partial.subsel@cauvery.edu.in',
+    studentId: '1CR24CS902',
+    departmentId: cseDept.id,
+    semester: 5,
+    academicYear: '2026-2027',
+    password: 'Student@Pass2026',
+  });
+  const partialReq = await api.createNoDueRequest({
+    studentId: partialStudent.id,
+    academicYear: '2026-2027',
+    semester: 5,
+    subjectAssignments: [
+      { subject_id: osEntry.subject.id, subject_name: osEntry.subject.name, faculty_id: profMe.id },
+    ],
+  });
+  const partialSubs = Engine.getSubjectAttendanceForStudent(partialStudent.id, partialReq.id);
+  check(
+    'Allows selecting 1 subject (OS with cross-dept profMe) and creates task ONLY for selected subject',
+    partialSubs.length === 1 &&
+      partialSubs[0].subject_name === osEntry.subject.name &&
+      partialSubs[0].faculty_id === profMe.id
   );
 
   console.log(`\n🎉 ALL SUBJECT & MULTI-TEACHER SELECTION TESTS PASSED (${passCount}/${totalCount} checks)!`);

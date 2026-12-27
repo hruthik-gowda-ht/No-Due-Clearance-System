@@ -216,9 +216,9 @@ async function run() {
     `Found teachers: ${cnEntry?.teachers.map((t) => t.full_name).join(', ')}`
   );
 
-  check('CN excludes wrong branch, wrong semester, and unverified teachers',
+  check('CN includes cross-department verified CN teacher (CSE CN) while excluding wrong-semester and unverified teachers',
     Boolean(cnEntry) &&
-      !cnEntry.teachers.some((t) => t.id === cseCnTeacher.id) &&
+      cnEntry.teachers.some((t) => t.id === cseCnTeacher.id) &&
       !cnEntry.teachers.some((t) => t.id === iseSem3Teacher.id) &&
       !cnEntry.teachers.some((t) => t.id === unverifiedTeacher.id)
   );

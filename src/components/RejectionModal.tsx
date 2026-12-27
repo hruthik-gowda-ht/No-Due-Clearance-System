@@ -104,8 +104,7 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
   const attendanceQrReady = Boolean(
     resolvedAttendanceQr &&
       resolvedAttendanceQr.is_active &&
-      effectiveQrImageUrl.trim() &&
-      configuredAttendanceAmount > 0
+      effectiveQrImageUrl.trim()
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -135,12 +134,6 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
         );
         return;
       }
-      if (!configuredAttendanceAmount || configuredAttendanceAmount <= 0) {
-        setError(
-          `No valid payment amount is configured by Admin for ${resolvedAttendanceQr.department_name || departmentName || stageName}.`
-        );
-        return;
-      }
     }
 
     let finalPaymentRequired = paymentRequired;
@@ -150,17 +143,20 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
 
     if (isAttendanceShortage && resolvedAttendanceQr) {
       finalPaymentRequired = true;
-      parsedAmount = configuredAttendanceAmount;
+      parsedAmount = configuredAttendanceAmount > 0 ? configuredAttendanceAmount : undefined;
       finalQrId = resolvedAttendanceQr.id;
       finalInstructions = instructions.trim() || resolvedAttendanceQr.instructions;
     } else if (isClearanceAuthority && paymentRequired) {
-      parsedAmount = parseFloat(amount);
-      if (isNaN(parsedAmount) || parsedAmount <= 0) {
-        setError('Please enter a valid positive payment amount.');
-        return;
+      if (amount.trim()) {
+        const num = parseFloat(amount);
+        if (isNaN(num) || num < 0) {
+          setError('Please enter a valid non-negative payment amount.');
+          return;
+        }
+        parsedAmount = num > 0 ? num : undefined;
       }
       if (!selectedQrId) {
-        setError('Please select an active Admin-configured Payment QR.');
+        setError('Please select an active Payment QR.');
         return;
       }
       finalQrId = selectedQrId;
@@ -309,15 +305,22 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
                     />
                   </div>
                   <div className="space-y-1 text-xs">
+                    {(resolvedAttendanceQr.is_demo || resolvedAttendanceQr.upi_id?.toLowerCase().endsWith('@test.invalid')) && !activeCommonQr && (
+                      <p className="inline-block px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-extrabold">
+                        {resolvedAttendanceQr.demo_banner || 'TEST QR – NOT VALID FOR PAYMENT'}
+                      </p>
+                    )}
                     <p className="font-bold text-slate-100">{effectiveQrTitle}</p>
-                    <p className="font-mono text-emerald-400 font-bold">
-                      Configured Fine Amount: ₹ {configuredAttendanceAmount.toFixed(2)}
-                    </p>
+                    {isClearanceAuthority && configuredAttendanceAmount > 0 && (
+                      <p className="font-mono text-emerald-400 font-bold">
+                        Configured Fine Amount: ₹ {configuredAttendanceAmount.toFixed(2)}
+                      </p>
+                    )}
                     <p className="text-[11px] text-slate-300 line-clamp-2">
                       {effectiveQrInstructions}
                     </p>
                     <p className="text-[10px] text-amber-300/90">
-                      Student will see the active institutional QR code along with {resolvedAttendanceQr.department_name || departmentName || stageName} fine details.
+                      Student will see the active institutional QR code for {resolvedAttendanceQr.department_name || departmentName || stageName} payment evidence upload.
                     </p>
                   </div>
                 </div>
@@ -325,9 +328,9 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
                 <div className="flex items-start gap-2 text-xs text-rose-300">
                   <ShieldAlert className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-bold">Payment QR or Amount Not Configured</p>
+                    <p className="font-bold">Payment QR Not Configured</p>
                     <p className="text-[11px] text-rose-200/80 mt-0.5">
-                      Ensure HOD has uploaded the common institutional UPI QR code (or Admin uploaded a department QR) and Admin has enabled &amp; set the fine amount for{' '}
+                      Ensure HOD has uploaded the common institutional UPI QR code (or Admin/HOD enabled the department QR) for{' '}
                       <strong>{departmentName || stageName}</strong>.
                     </p>
                   </div>
@@ -357,16 +360,15 @@ export const RejectionModal: React.FC<RejectionModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-400 mb-1">
-                        Fine Amount (₹ INR) *
+                        Fine Amount (₹ INR — Optional)
                       </label>
                       <input
                         type="number"
                         step="0.01"
-                        min="1"
-                        required
+                        min="0"
                         value={amount}
                         onChange={(e) => setAmount(e.target.value)}
-                        placeholder="Enter amount"
+                        placeholder="Optional amount"
                         className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                       />
                     </div>

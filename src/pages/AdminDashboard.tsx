@@ -603,18 +603,11 @@ export const AdminDashboard: React.FC = () => {
       setNotificationMsg({ type: 'error', text: 'Please fill in all required QR fields.' });
       return;
     }
-    if ((editingQr.authority === 'department' || editingQr.authority === 'academic') && !editingQr.department_id) {
+    if ((editingQr.authority === 'department' || editingQr.authority === 'academic' || editingQr.authority === 'lab') && !editingQr.department_id && !editingQr.id) {
       setNotificationMsg({ type: 'error', text: 'Please select an institutional department.' });
       return;
     }
     const rawAmount = editingQr.payment_amount ?? editingQr.default_amount;
-    if (
-      (editingQr.authority === 'department' || editingQr.authority === 'academic') &&
-      (rawAmount === undefined || Number(rawAmount) <= 0)
-    ) {
-      setNotificationMsg({ type: 'error', text: 'Please configure a positive payment amount for this department.' });
-      return;
-    }
     const hasCommonActiveQr = Boolean(commonQr && commonQr.is_active && commonQr.qr_image_url?.trim());
     if (
       editingQr.is_active !== false &&
@@ -647,10 +640,25 @@ export const AdminDashboard: React.FC = () => {
       );
 
       setEditingQr(null);
-      setNotificationMsg({ type: 'success', text: 'Department / Authority Payment QR configuration saved successfully.' });
+      setNotificationMsg({ type: 'success', text: 'Payment QR configuration saved successfully.' });
       await loadData();
     } catch (err: any) {
       setNotificationMsg({ type: 'error', text: err.message || 'Failed to save QR configuration.' });
+    }
+  };
+
+  const handleRemoveQr = async (qr: PaymentQrConfig) => {
+    if (!user) return;
+    try {
+      setNotificationMsg(null);
+      await api.removePaymentQr(qr.id, user.id);
+      setNotificationMsg({
+        type: 'success',
+        text: `Removed uploaded QR for "${qr.title}". Temporary Demo placeholder ("TEST QR – NOT VALID FOR PAYMENT") restored.`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setNotificationMsg({ type: 'error', text: err.message || 'Failed to remove QR configuration.' });
     }
   };
 
@@ -2242,17 +2250,24 @@ export const AdminDashboard: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {paymentQrs.map((qr) => {
               const configuredAmt = qr.payment_amount ?? qr.default_amount;
+              const isDemoQr = Boolean(qr.is_demo || (qr.upi_id && qr.upi_id.toLowerCase().endsWith('@test.invalid')));
               return (
                 <div
                   key={qr.id}
                   className={`glass-card rounded-2xl p-5 border flex flex-col justify-between space-y-4 ${
-                    qr.is_active ? 'border-slate-700/80' : 'border-slate-800/70 opacity-75'
+                    isDemoQr
+                      ? 'border-amber-500/40'
+                      : qr.is_active
+                      ? 'border-slate-700/80'
+                      : 'border-slate-800/70 opacity-75'
                   }`}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-3">
                       <span className="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-bold uppercase text-slate-200 truncate">
-                        {qr.department_name || qr.authority}
+                        {qr.department_name
+                          ? `${qr.department_name} (${qr.authority})`
+                          : `Central ${qr.authority}`}
                       </span>
                       <span
                         className={`text-[10px] font-bold flex-shrink-0 ${
@@ -2262,13 +2277,18 @@ export const AdminDashboard: React.FC = () => {
                         {qr.is_active ? 'ENABLED' : 'DISABLED'}
                       </span>
                     </div>
+                    {isDemoQr && (
+                      <div className="mb-2 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-extrabold tracking-wide text-center">
+                        {qr.demo_banner || 'TEST QR – NOT VALID FOR PAYMENT'}
+                      </div>
+                    )}
                     <h4 className="text-sm font-bold text-slate-100 mb-1">{qr.title}</h4>
                     <p className="font-mono text-xs text-blue-400 truncate mb-1">{qr.upi_id}</p>
-                    <p className="font-mono text-xs font-bold text-emerald-400 mb-2">
-                      {configuredAmt && configuredAmt > 0
-                        ? `Configured Amount: ₹ ${Number(configuredAmt).toFixed(2)}`
-                        : 'Amount: Set at rejection / unconfigured'}
-                    </p>
+                    {configuredAmt !== undefined && configuredAmt > 0 && (
+                      <p className="font-mono text-xs font-bold text-emerald-400 mb-2">
+                        Configured Amount: ₹ {Number(configuredAmt).toFixed(2)}
+                      </p>
+                    )}
                     <p className="text-[11px] text-slate-400 line-clamp-2">{qr.instructions}</p>
                   </div>
 
@@ -2283,24 +2303,51 @@ export const AdminDashboard: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleQrActive(qr)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                          qr.is_active
+                            ? 'bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border-rose-700/50'
+                            : 'bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-300 border-emerald-700/50'
+                        }`}
+                      >
+                        {qr.is_active ? 'Disable' : 'Enable'}
+                      </button>
+                      {!isDemoQr && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveQr(qr)}
+                          title="Remove uploaded QR and restore temporary Demo placeholder"
+                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border border-rose-700/50 bg-rose-950/30 hover:bg-rose-900/50 text-rose-300 transition flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
                     <button
                       type="button"
-                      onClick={() => handleToggleQrActive(qr)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
-                        qr.is_active
-                          ? 'bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border-rose-700/50'
-                          : 'bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-300 border-emerald-700/50'
-                      }`}
-                    >
-                      {qr.is_active ? 'Disable' : 'Enable'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingQr(qr)}
+                      onClick={() =>
+                        setEditingQr(
+                          isDemoQr
+                            ? {
+                                ...qr,
+                                title: qr.title.replace(' (Demo QR)', ''),
+                                upi_id: '',
+                                account_details: '',
+                                qr_image_url: '',
+                                instructions: '',
+                                is_demo: false,
+                              }
+                            : qr
+                        )
+                      }
                       className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition flex items-center gap-1"
                     >
-                      <Edit2 className="w-3.5 h-3.5" /> Edit Configuration
+                      <Edit2 className="w-3.5 h-3.5" /> {isDemoQr ? 'Upload Actual QR' : 'Replace / Edit'}
                     </button>
                   </div>
                 </div>
@@ -2333,11 +2380,11 @@ export const AdminDashboard: React.FC = () => {
                             ...editingQr,
                             authority: auth,
                             department_id:
-                              auth === 'department' || auth === 'academic'
+                              auth === 'department' || auth === 'academic' || auth === 'lab'
                                 ? editingQr.department_id || departments[0]?.id || ''
-                                : editingQr.department_id,
+                                : '',
                             department_name:
-                              auth === 'department' || auth === 'academic'
+                              auth === 'department' || auth === 'academic' || auth === 'lab'
                                 ? editingQr.department_name || departments[0]?.name || ''
                                 : '',
                           });
@@ -2398,39 +2445,18 @@ export const AdminDashboard: React.FC = () => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        UPI Address / VPA *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={editingQr.upi_id || ''}
-                        onChange={(e) => setEditingQr({ ...editingQr, upi_id: e.target.value })}
-                        placeholder="e.g. cit.cse@upi"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Configured Payment Amount (₹ INR) {(editingQr.authority === 'department' || editingQr.authority === 'academic') ? '*' : '(Optional)'}
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        required={editingQr.authority === 'department' || editingQr.authority === 'academic'}
-                        value={editingQr.payment_amount ?? editingQr.default_amount ?? ''}
-                        onChange={(e) => {
-                          const v = e.target.value === '' ? undefined : Number(e.target.value);
-                          setEditingQr({ ...editingQr, payment_amount: v, default_amount: v });
-                        }}
-                        placeholder="Enter payment amount"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono"
-                      />
-                    </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      UPI Address / VPA *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingQr.upi_id || ''}
+                      onChange={(e) => setEditingQr({ ...editingQr, upi_id: e.target.value })}
+                      placeholder="e.g. cit.cse@upi"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono"
+                    />
                   </div>
 
                   {/* Upload Department QR Code Image */}

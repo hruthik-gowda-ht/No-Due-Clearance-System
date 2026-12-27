@@ -87,15 +87,23 @@ export const StudentDashboard: React.FC = () => {
   const [copiedId, setCopiedId] = useState(false);
 
   useEffect(() => {
-    if (user) {
-      loadData();
-    }
+    if (!user) return;
+    loadData();
+    const handleSync = () => {
+      loadData(true);
+    };
+    window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleSync);
+    return () => {
+      window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleSync);
+    };
   }, [user]);
 
-  const loadData = async () => {
+  const loadData = async (silent = false) => {
     if (!user) return;
     try {
-      setIsLoading(true);
+      if (!silent) setIsLoading(true);
       const [reqs, thresh] = await Promise.all([
         api.getRequestsForStudent(user.id),
         api.getAttendanceThreshold(),
@@ -104,16 +112,16 @@ export const StudentDashboard: React.FC = () => {
       setRequests(reqs);
       setThreshold(thresh);
 
-      // Load academic record for active request's academic year & semester
+      // Load academic record strictly scoped to the active request ID
       const latestReq = reqs[0];
       const activeYear = latestReq?.academic_year || user.academic_year || '2026-2027';
       const activeSem = latestReq?.semester || user.semester || 5;
-      const acad = await api.getAcademicRecordForStudent(user.id, activeYear, activeSem);
+      const acad = await api.getAcademicRecordForStudent(user.id, activeYear, activeSem, latestReq?.id);
       setAcademicRecord(acad);
     } catch (err) {
       console.error('Failed to load student data:', err);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   };
 
@@ -541,26 +549,51 @@ export const StudentDashboard: React.FC = () => {
                   })()}
                 </div>
 
-                {/* Workflow Gating Explanation Banner (Section 35.7) */}
+                {/* Workflow Gating & Faculty Stage Progress Banner (Section 35.7) */}
                 {(() => {
                   const unapproved = academicRecord.subject_entries.filter((s) => s.approval_status !== 'APPROVED');
                   if (unapproved.length === 0) return null;
                   const rejected = unapproved.find((s) => s.approval_status === 'REJECTED');
                   const correction = unapproved.find((s) => s.approval_status === 'CORRECTION_REQUIRED');
+                  const obligations = activeRequest.rejection_payment_obligations || [];
+                  const unpaidCount = obligations.filter(
+                    (o) =>
+                      !o.resolved &&
+                      ['PENDING_PAYMENT', 'PAYMENT_REQUIRED', 'AWAITING_PAYMENT', 'REQUIRED', 'REJECTED'].includes(
+                        String(o.payment_status || 'PENDING_PAYMENT').toUpperCase()
+                      )
+                  ).length;
+                  const awaitingVerifyCount = obligations.filter(
+                    (o) => !o.resolved && String(o.payment_status || '').toUpperCase() === 'PENDING_REVIEW'
+                  ).length;
 
                   return (
                     <div className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
                       rejected
-                        ? 'bg-rose-950/30 border-rose-800/50 text-rose-300'
+                        ? unpaidCount > 0
+                          ? 'bg-rose-950/30 border-rose-800/50 text-rose-300'
+                          : awaitingVerifyCount > 0
+                          ? 'bg-blue-950/30 border-blue-800/50 text-blue-300'
+                          : 'bg-rose-950/30 border-rose-800/50 text-rose-300'
                         : correction
                         ? 'bg-purple-950/30 border-purple-800/50 text-purple-300'
                         : 'bg-amber-950/30 border-amber-800/50 text-amber-300'
                     }`}>
                       <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                       <div>
-                        <p className="font-bold">Next Workflow Stage Blocked</p>
+                        <p className="font-bold">
+                          {unpaidCount > 0
+                            ? `Pending Payment — ${unpaidCount} Rejected Subject Obligation${unpaidCount > 1 ? 's' : ''}`
+                            : awaitingVerifyCount > 0
+                            ? `Payment Verification Pending (${awaitingVerifyCount} Submitted)`
+                            : 'Next Workflow Stage Paused'}
+                        </p>
                         <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                          {rejected
+                          {unpaidCount > 0
+                            ? `Each rejected subject requires its own separate fine payment upload below. Once verified and all subject tasks are completed, Library, Accounts & Lab unlock automatically.`
+                            : awaitingVerifyCount > 0
+                            ? `Payment evidence submitted for ${awaitingVerifyCount} rejected subject${awaitingVerifyCount > 1 ? 's' : ''} is awaiting authorized verification. Once verified and all remaining subjects approve, next clearance stages unlock automatically.`
+                            : rejected
                             ? `Subject "${rejected.subject_name}" attendance was rejected by ${rejected.faculty_name}. Issue must be corrected and approved.`
                             : correction
                             ? `Subject "${correction.subject_name}" has corrections requested by ${correction.faculty_name}. Re-review is pending.`
@@ -618,7 +651,9 @@ export const StudentDashboard: React.FC = () => {
                           {isApproved ? (
                             <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold inline-flex items-center gap-1">
                               <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                              Approved by {sub.approved_by_name || sub.faculty_name}
+                              {sub.resolution_type === 'PAYMENT_VERIFIED'
+                                ? 'Payment Verified — Completed'
+                                : `Approved by ${sub.approved_by_name || sub.faculty_name}`}
                             </span>
                           ) : isRejected ? (
                             <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold inline-flex items-center gap-1">
@@ -656,7 +691,156 @@ export const StudentDashboard: React.FC = () => {
             )}
 
             {/* Attendance Shortage Department Payment Card */}
-            {activeRequest.attendance_shortage_payment_required && (() => {
+            {/* Per-Subject Teacher Rejection Payment Obligations (1-to-1 Independent) */}
+            {activeRequest.rejection_payment_obligations && activeRequest.rejection_payment_obligations.length > 0 && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-amber-400" />
+                      Subject Rejection Payment Obligations ({activeRequest.rejection_payment_obligations.length})
+                    </h4>
+                    <p className="text-[11px] text-slate-400">
+                      Each teacher rejection creates an independent payment obligation. Upload separate payment proof for each rejected subject below.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">
+                    {activeRequest.rejection_payment_obligations.filter((o) => o.resolved || String(o.payment_status || '').toUpperCase() === 'CONFIRMED').length} /{' '}
+                    {activeRequest.rejection_payment_obligations.length} Verified
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {activeRequest.rejection_payment_obligations.map((obl) => {
+                    const oblTargetId = obl.payment_target_id || `rej-pay-${obl.id}`;
+                    const oblStatusUp = String(obl.payment_status || 'PENDING_PAYMENT').toUpperCase();
+                    const isVerified = Boolean(obl.resolved || oblStatusUp === 'CONFIRMED');
+                    const isSubmitted = !isVerified && oblStatusUp === 'PENDING_REVIEW';
+                    const isPayRejected = !isVerified && oblStatusUp === 'REJECTED';
+                    const needsUpload = !isVerified && !isSubmitted;
+                    const oblPayments = (activeRequest.payment_history || []).filter(
+                      (p) => p.rejection_id === obl.id || p.clearance_item_id === oblTargetId
+                    );
+                    const latestSub = oblPayments[0];
+                    const oblQr = obl.payment_qr || activeRequest.attendance_shortage_qr;
+
+                    return (
+                      <div
+                        key={obl.id}
+                        className={`p-4 rounded-2xl border space-y-3 ${
+                          isVerified
+                            ? 'bg-emerald-950/20 border-emerald-500/40'
+                            : isSubmitted
+                            ? 'bg-blue-950/20 border-blue-500/40'
+                            : isPayRejected
+                            ? 'bg-rose-950/25 border-rose-500/50'
+                            : 'bg-amber-950/20 border-amber-500/40'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-bold text-slate-100">
+                              {obl.subject_name || 'Subject Rejection'}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              Rejected by: <span className="text-slate-200 font-medium">{obl.faculty_name || obl.rejected_by_name || 'Faculty'}</span>
+                            </p>
+                          </div>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                              isVerified
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : isSubmitted
+                                ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                                : isPayRejected
+                                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                            }`}
+                          >
+                            {isVerified
+                              ? 'Payment Verified'
+                              : isSubmitted
+                              ? 'Payment Submitted'
+                              : isPayRejected
+                              ? 'Payment Rejected'
+                              : 'Pending Payment'}
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-[11px] space-y-1">
+                          <p className="text-slate-300">
+                            <span className="text-slate-500 font-semibold">Reason:</span>{' '}
+                            {formatRejectionCategoryLabel(obl.rejection_category)} — {obl.explanation}
+                          </p>
+                          <p className="text-slate-400">
+                            <span className="text-slate-500 font-semibold">Department:</span> {obl.department || activeRequest.department}
+                            {typeof obl.payment_amount === 'number' && obl.payment_amount > 0 && (
+                              <> • <span className="text-emerald-300 font-mono font-bold">₹{obl.payment_amount.toFixed(2)}</span></>
+                            )}
+                          </p>
+                        </div>
+
+                        {latestSub && (
+                          <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] space-y-1">
+                            <p className="text-slate-300 font-mono">
+                              UTR: <strong className="text-slate-100">{latestSub.transaction_reference || 'N/A'}</strong>
+                              {' • '}
+                              {new Date(latestSub.created_at).toLocaleString()}
+                            </p>
+                            {isPayRejected && (latestSub.rejection_reason || latestSub.reviewer_remarks) && (
+                              <p className="text-rose-300">
+                                Verification Rejected: &quot;{latestSub.rejection_reason || latestSub.reviewer_remarks}&quot;
+                              </p>
+                            )}
+                            {isVerified && obl.payment_verified_by_name && (
+                              <p className="text-emerald-300">
+                                Verified by {obl.payment_verified_by_name}
+                                {obl.payment_verified_at ? ` on ${new Date(obl.payment_verified_at).toLocaleString()}` : ''} — Subject clearance resolved.
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {needsUpload && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <span className="text-[11px] text-amber-300">
+                              {oblQr?.is_demo ? 'TEST QR active — upload separate receipt & UTR.' : 'Scan department QR and upload receipt.'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedPaymentTarget({
+                                  clearanceItemId: oblTargetId,
+                                  requestId: activeRequest.id,
+                                  requestCode: activeRequest.request_code,
+                                  rejectionId: obl.id,
+                                  subjectRecordId: obl.subject_record_id,
+                                  subjectName: obl.subject_name,
+                                  facultyName: obl.faculty_name || obl.rejected_by_name,
+                                  authorityLabel: `Subject Rejection Payment (${obl.subject_name || 'Faculty'})`,
+                                  departmentName: obl.department || activeRequest.department,
+                                  paymentAmount: obl.payment_amount,
+                                  paymentQr: oblQr,
+                                  paymentInstructions: obl.payment_instructions,
+                                  paymentStatus: obl.payment_status,
+                                  rejectionReason: latestSub?.rejection_reason || latestSub?.reviewer_remarks,
+                                })
+                              }
+                              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white text-xs font-bold flex items-center gap-1.5 shadow transition"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              {isPayRejected ? 'Resubmit Payment' : 'Upload Payment'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {(!activeRequest.rejection_payment_obligations || activeRequest.rejection_payment_obligations.length === 0) && activeRequest.attendance_shortage_payment_required && (() => {
               const pStatus = (activeRequest.attendance_shortage_payment_status || 'PAYMENT_REQUIRED').toUpperCase();
               const isActionable = ['PAYMENT_REQUIRED', 'REQUIRED', 'PENDING_PAYMENT', 'AWAITING_PAYMENT', 'REJECTED'].includes(pStatus);
               const isRejected = pStatus === 'REJECTED';
@@ -698,12 +882,15 @@ export const StudentDashboard: React.FC = () => {
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center p-4 rounded-xl bg-slate-900/80 border border-slate-800">
                     <div>
                       <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                        Responsible Department &amp; Amount
+                        Responsible Department
                       </span>
                       <p className="text-xs font-bold text-slate-200 mt-0.5">{deptName}</p>
-                      <span className="text-xl font-black font-mono text-emerald-400 block mt-1">
-                        ₹ {(activeRequest.attendance_shortage_amount || 0).toFixed(2)}
-                      </span>
+                      {typeof activeRequest.attendance_shortage_amount === 'number' &&
+                        activeRequest.attendance_shortage_amount > 0 && (
+                          <span className="text-xl font-black font-mono text-emerald-400 block mt-1">
+                            ₹ {activeRequest.attendance_shortage_amount.toFixed(2)}
+                          </span>
+                        )}
                       {qrConfig?.upi_id && (
                         <p className="text-[11px] font-mono text-blue-300 mt-1">UPI: {qrConfig.upi_id}</p>
                       )}
@@ -724,6 +911,11 @@ export const StudentDashboard: React.FC = () => {
                         </div>
                       )}
                       <div>
+                        {qrConfig && (qrConfig.is_demo || qrConfig.upi_id?.toLowerCase().endsWith('@test.invalid')) && (
+                          <span className="inline-block mb-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-extrabold">
+                            {qrConfig.demo_banner || 'TEST QR – NOT VALID FOR PAYMENT'}
+                          </span>
+                        )}
                         <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Instructions</span>
                         <p>{activeRequest.attendance_shortage_instructions || qrConfig?.instructions || 'Scan active institutional QR and upload screenshot + UTR.'}</p>
                       </div>
@@ -740,7 +932,7 @@ export const StudentDashboard: React.FC = () => {
                               requestCode: activeRequest.request_code,
                               authorityLabel: 'Attendance Shortage Fine',
                               departmentName: deptName,
-                              paymentAmount: activeRequest.attendance_shortage_amount || 0,
+                              paymentAmount: activeRequest.attendance_shortage_amount,
                               paymentQr: qrConfig,
                               paymentInstructions: activeRequest.attendance_shortage_instructions,
                               paymentStatus: activeRequest.attendance_shortage_payment_status,
@@ -791,7 +983,8 @@ export const StudentDashboard: React.FC = () => {
                           className="flex flex-wrap items-center justify-between gap-2 text-[11px] p-2 rounded-lg bg-slate-950/60 border border-slate-800"
                         >
                           <span className="font-mono text-slate-300">
-                            ₹{sub.amount.toFixed(2)} • UTR: {sub.transaction_reference || 'N/A'}
+                            {typeof sub.amount === 'number' && sub.amount > 0 ? `₹${sub.amount.toFixed(2)} • ` : ''}
+                            UTR: {sub.transaction_reference || 'N/A'}
                           </span>
                           <span className="text-slate-400">{new Date(sub.created_at).toLocaleString()}</span>
                           <StatusBadge status={sub.verification_status} type="payment" size="sm" />
@@ -898,9 +1091,11 @@ export const StudentDashboard: React.FC = () => {
                     <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/40 space-y-2">
                       <div className="flex items-center justify-between text-xs font-bold text-amber-300">
                         <span className="flex items-center gap-1">
-                          <CreditCard className="w-3.5 h-3.5" /> Fine Due:
+                          <CreditCard className="w-3.5 h-3.5" /> {typeof item.payment_amount === 'number' && item.payment_amount > 0 ? 'Fine Due:' : 'Payment Required'}
                         </span>
-                        <span className="font-mono text-sm">₹ {item.payment_amount?.toFixed(2)}</span>
+                        {typeof item.payment_amount === 'number' && item.payment_amount > 0 && (
+                          <span className="font-mono text-sm">₹ {item.payment_amount.toFixed(2)}</span>
+                        )}
                       </div>
                       {payNorm === 'REJECTED' && (item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks) && (
                         <p className="text-[11px] text-rose-300">
@@ -985,9 +1180,11 @@ export const StudentDashboard: React.FC = () => {
                     <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/40 space-y-2">
                       <div className="flex items-center justify-between text-xs font-bold text-amber-300">
                         <span className="flex items-center gap-1">
-                          <CreditCard className="w-3.5 h-3.5" /> Dues Amount:
+                          <CreditCard className="w-3.5 h-3.5" /> {typeof item.payment_amount === 'number' && item.payment_amount > 0 ? 'Dues Amount:' : 'Payment Required'}
                         </span>
-                        <span className="font-mono text-sm">₹ {item.payment_amount?.toFixed(2)}</span>
+                        {typeof item.payment_amount === 'number' && item.payment_amount > 0 && (
+                          <span className="font-mono text-sm">₹ {item.payment_amount.toFixed(2)}</span>
+                        )}
                       </div>
                       {payNorm === 'REJECTED' && (item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks) && (
                         <p className="text-[11px] text-rose-300">
@@ -1072,9 +1269,11 @@ export const StudentDashboard: React.FC = () => {
                     <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/40 space-y-2">
                       <div className="flex items-center justify-between text-xs font-bold text-amber-300">
                         <span className="flex items-center gap-1">
-                          <CreditCard className="w-3.5 h-3.5" /> Breakage Due:
+                          <CreditCard className="w-3.5 h-3.5" /> {typeof item.payment_amount === 'number' && item.payment_amount > 0 ? 'Breakage Due:' : 'Payment Required'}
                         </span>
-                        <span className="font-mono text-sm">₹ {item.payment_amount?.toFixed(2)}</span>
+                        {typeof item.payment_amount === 'number' && item.payment_amount > 0 && (
+                          <span className="font-mono text-sm">₹ {item.payment_amount.toFixed(2)}</span>
+                        )}
                       </div>
                       {payNorm === 'REJECTED' && (item.latest_submission?.rejection_reason || item.latest_submission?.reviewer_remarks) && (
                         <p className="text-[11px] text-rose-300">
@@ -1163,7 +1362,9 @@ export const StudentDashboard: React.FC = () => {
                       <span>Rejected by: {rej.rejected_by_name || 'Authority Reviewer'}</span>
                       {rej.payment_required && (
                         <span className="text-amber-400 font-semibold">
-                          Required Payment: ₹{rej.payment_amount}
+                          {typeof rej.payment_amount === 'number' && rej.payment_amount > 0
+                            ? `Required Payment: ₹${rej.payment_amount}`
+                            : 'Payment Screenshot & UTR Required'}
                         </span>
                       )}
                     </div>
@@ -1373,6 +1574,11 @@ export const StudentDashboard: React.FC = () => {
                                 <span className="font-semibold text-slate-100">{t.full_name}</span>
                                 {t.designation && (
                                   <span className="text-[10px] text-slate-400">({t.designation})</span>
+                                )}
+                                {t.department && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
+                                    {t.department}
+                                  </span>
                                 )}
                               </label>
                             );

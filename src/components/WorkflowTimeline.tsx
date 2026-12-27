@@ -14,7 +14,9 @@ interface WorkflowTimelineProps {
 
 export const WorkflowTimeline: React.FC<WorkflowTimelineProps> = ({ request }) => {
   const isFacultyDone = request.faculty_status?.toUpperCase() === 'APPROVED';
-  const isFacultyRejected = request.faculty_status?.toUpperCase() === 'REJECTED';
+  const isFacultyRejected =
+    request.faculty_status?.toUpperCase() === 'REJECTED' ||
+    request.faculty_stage_state === 'PENDING_PAYMENT';
 
   const isLibDone = request.library_status?.toUpperCase() === 'APPROVED';
   const isAccDone = request.accounts_status?.toUpperCase() === 'APPROVED';
@@ -83,7 +85,7 @@ export const WorkflowTimeline: React.FC<WorkflowTimelineProps> = ({ request }) =
             <h4 className="text-sm font-semibold text-slate-100">Faculty Academic</h4>
           </div>
           <p className="text-xs text-slate-400 mb-2">
-            Attendance eligibility check (≥ configured threshold) & coursework
+            Coursework review &amp; authoritative teacher subject approvals (configured threshold warning is informational)
           </p>
           {request.assigned_faculty_name && (
             <p className="text-[10px] text-slate-400 mb-2 font-mono">

@@ -212,7 +212,7 @@ export const api = {
 
   async logoutUser(userId?: string): Promise<void> {
     if (isLiveSupabaseConfigured) {
-      await supabase.auth.signOut().catch(() => {});
+      await supabase.auth.signOut().catch(() => { });
     }
     Engine.logoutUser(userId);
   },
@@ -310,8 +310,8 @@ export const api = {
           department: isCentralLib
             ? CENTRAL_LIBRARY_UNIT.name
             : isCentralAcc
-            ? CENTRAL_ACCOUNTS_UNIT.name
-            : dept?.name || 'Central Institutional Administration',
+              ? CENTRAL_ACCOUNTS_UNIT.name
+              : dept?.name || 'Central Institutional Administration',
           department_id: isCentralLib || isCentralAcc ? null : dept?.id,
           designation: params.designation.trim(),
           academic_year: params.academicYear || '2026-2027',
@@ -630,6 +630,11 @@ export const api = {
   // ----------------------------------------------------------------------------
   async getRequestsForStudent(studentId: string): Promise<NoDueRequest[]> {
     if (isLiveSupabaseConfigured) {
+      try {
+        await supabase.rpc('reconcile_all_stale_requests');
+      } catch {
+        // Reconcile RPC may not exist on older DBs until latest migration is applied
+      }
       const { data, error } = await supabase
         .from('no_due_requests')
         .select('*, clearance_items(*), rejections:rejection_history(*), resubmissions:resubmission_history(*)')
@@ -641,7 +646,12 @@ export const api = {
     return Engine.getRequests().filter((r) => r.student_id === studentId);
   },
 
-  async getAcademicRecordForStudent(studentId: string, year: string, semester: number): Promise<StudentAcademicRecord | null> {
+  async getAcademicRecordForStudent(
+    studentId: string,
+    year: string,
+    semester: number,
+    requestId?: string
+  ): Promise<StudentAcademicRecord | null> {
     if (isLiveSupabaseConfigured) {
       const { data } = await supabase
         .from('student_academic_records')
@@ -650,9 +660,18 @@ export const api = {
         .eq('academic_year', year)
         .eq('semester', semester)
         .maybeSingle();
+      if (data && requestId) {
+        const { data: subs } = await supabase
+          .from('subject_attendance_records')
+          .select('*')
+          .eq('request_id', requestId);
+        if (subs) {
+          (data as any).subject_entries = subs;
+        }
+      }
       return data as StudentAcademicRecord | null;
     }
-    return Engine.getAcademicRecordForStudent(studentId, year, semester) || null;
+    return Engine.getAcademicRecordForStudent(studentId, year, semester, requestId) || null;
   },
 
   async getFacultyForDepartment(
@@ -737,11 +756,11 @@ export const api = {
             if (!bucket.teachers.some((t) => t.id === row.teacher_id)) {
               bucket.teachers.push({
                 id: row.teacher_id,
-                role: 'faculty',
+                role: row.teacher_role === 'hod' ? 'hod' : 'faculty',
                 full_name: row.teacher_name,
                 designation: row.teacher_designation || undefined,
-                department: row.department_name,
-                department_id: row.department_id,
+                department: row.teacher_department_name || row.department_name,
+                department_id: row.teacher_department_id || row.department_id,
                 is_active: true,
                 is_verified: true,
                 verification_status: 'VERIFIED',
@@ -791,7 +810,7 @@ export const api = {
       const s = Engine.getProfileById(studentId);
       dept = studentIdOrParams.department || s?.department || '';
       yr = studentIdOrParams.academicYear || s?.academic_year || '2026-2027';
-      sem = studentIdOrParams.semester || s?.semester || 5;
+      sem = studentIdOrParams.semester !== undefined ? studentIdOrParams.semester : (s?.semester ?? 5);
       note = studentIdOrParams.notes;
       facultyId = studentIdOrParams.selectedFacultyId;
       if (studentIdOrParams.subjectAssignments !== undefined) {
@@ -827,8 +846,8 @@ export const api = {
       const allFacultyIds = Array.isArray(facultyId)
         ? facultyId
         : subjAssignments && subjAssignments.length > 0
-        ? Array.from(new Set(subjAssignments.map((s) => s.faculty_id)))
-        : (facultyId ? [facultyId] : []);
+          ? Array.from(new Set(subjAssignments.map((s) => s.faculty_id)))
+          : (facultyId ? [facultyId] : []);
       const payload: any = {
         student_id: studentId,
         department: dept,
@@ -858,20 +877,27 @@ export const api = {
   async uploadPaymentScreenshot(params: {
     clearanceItemId: string;
     studentId: string;
-    amount: number;
+    amount?: number;
     screenshotUrl: string;
     transactionReference?: string;
     notes?: string;
     requestId?: string;
+    rejectionId?: string;
+    subjectRecordId?: string;
   }): Promise<PaymentSubmission> {
-    if (params.requestId || params.clearanceItemId.startsWith('dept-shortage-')) {
+    if (
+      params.requestId ||
+      params.rejectionId ||
+      params.clearanceItemId.startsWith('dept-shortage-') ||
+      params.clearanceItemId.startsWith('rej-pay-')
+    ) {
       return Engine.submitPaymentEvidence(params);
     }
     if (isLiveSupabaseConfigured) {
       const { data, error } = await supabase.rpc('submit_payment_evidence', {
         p_clearance_item_id: params.clearanceItemId,
         p_student_id: params.studentId,
-        p_amount: params.amount,
+        p_amount: params.amount ?? null,
         p_screenshot_url: params.screenshotUrl,
         p_transaction_ref: params.transactionReference,
         p_notes: params.notes,
@@ -946,8 +972,8 @@ export const api = {
         : undefined,
       rejections: req.rejections
         ? req.rejections.filter(
-            (rej) => rej.authority_or_stage !== 'faculty' || rej.rejected_by === facultyId
-          )
+          (rej) => rej.authority_or_stage !== 'faculty' || rej.rejected_by === facultyId
+        )
         : undefined,
     });
 
@@ -1017,10 +1043,10 @@ export const api = {
           ? totalHeld > 0
             ? Math.round((totalAttended / totalHeld) * 10000) / 100
             : Math.round(
-                (myEntered.reduce((acc, s) => acc + (s.attendance_percentage || 0), 0) /
-                  myEntered.length) *
-                  100
-              ) / 100
+              (myEntered.reduce((acc, s) => acc + (s.attendance_percentage || 0), 0) /
+                myEntered.length) *
+              100
+            ) / 100
           : null;
         const myIsEligible = myPct !== null ? myPct >= facultyThreshold : null;
 
@@ -1081,8 +1107,12 @@ export const api = {
     };
   },
 
-  async getSubjectAttendanceForStudent(studentId: string, requestId?: string): Promise<SubjectAttendanceRecord[]> {
-    return Engine.getSubjectAttendanceForStudent(studentId, requestId);
+  async getSubjectAttendanceForStudent(
+    studentId: string,
+    requestIdOrYear?: string,
+    semester?: number
+  ): Promise<SubjectAttendanceRecord[]> {
+    return Engine.getSubjectAttendanceForStudent(studentId, requestIdOrYear, semester);
   },
 
   async getSubjectAttendanceForFaculty(facultyId: string): Promise<SubjectAttendanceRecord[]> {
@@ -1558,13 +1588,17 @@ export const api = {
       upi_id: string;
       instructions: string;
     },
-    adminId: string
+    actorId: string
   ): Promise<PaymentQrConfig> {
-    return Engine.savePaymentQr(qr, adminId);
+    return Engine.savePaymentQr(qr, actorId);
   },
 
-  async togglePaymentQrActive(qrId: string, isActive: boolean, adminId: string): Promise<PaymentQrConfig> {
-    return Engine.togglePaymentQrActive(qrId, isActive, adminId);
+  async removePaymentQr(qrId: string, actorId: string): Promise<PaymentQrConfig> {
+    return Engine.removePaymentQr(qrId, actorId);
+  },
+
+  async togglePaymentQrActive(qrId: string, isActive: boolean, actorId: string): Promise<PaymentQrConfig> {
+    return Engine.togglePaymentQrActive(qrId, isActive, actorId);
   },
 
   async getCondonationRule(): Promise<boolean> {

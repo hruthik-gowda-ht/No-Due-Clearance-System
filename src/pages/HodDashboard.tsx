@@ -33,6 +33,8 @@ import {
   QrCode,
   Upload,
   CheckCircle,
+  Edit2,
+  Trash2,
 } from 'lucide-react';
 
 export const HodDashboard: React.FC = () => {
@@ -42,6 +44,9 @@ export const HodDashboard: React.FC = () => {
   const [pendingPayments, setPendingPayments] = useState<PaymentSubmission[]>([]);
   const [reviewedPayments, setReviewedPayments] = useState<PaymentSubmission[]>([]);
   const [departmentQr, setDepartmentQr] = useState<PaymentQrConfig | null>(null);
+  const [deptLabQr, setDeptLabQr] = useState<PaymentQrConfig | null>(null);
+  const [editingDeptQr, setEditingDeptQr] = useState<Partial<PaymentQrConfig> | null>(null);
+  const [isSavingDeptQr, setIsSavingDeptQr] = useState(false);
   const [commonQr, setCommonQr] = useState<PaymentQrConfig | null>(null);
   const [commonQrTitle, setCommonQrTitle] = useState('Institutional Common UPI Payment QR');
   const [commonQrUpi, setCommonQrUpi] = useState('');
@@ -64,25 +69,46 @@ export const HodDashboard: React.FC = () => {
   const [notificationMsg, setNotificationMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    if (user) {
-      loadData();
-    }
+    if (!user) return;
+    loadData();
+    const handleSync = () => {
+      loadData(true);
+    };
+    window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleSync);
+    return () => {
+      window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleSync);
+    };
   }, [user]);
 
-  const loadData = async () => {
+  const loadData = async (silent = false) => {
     try {
-      setIsLoading(true);
-      const [data, payQueue, deptQr, instCommonQr, teachingData] = await Promise.all([
+      if (!silent) setIsLoading(true);
+      const [data, payQueue, allQrs, deptQr, instCommonQr, teachingData] = await Promise.all([
         api.getHodDashboardData(user?.id),
         user?.id ? api.getDepartmentPaymentQueue(user.id) : Promise.resolve({ pendingPayments: [], reviewedPayments: [], allPayments: [] }),
+        api.getPaymentQrs(),
         api.getActiveQrForDepartment(user?.department_id || user?.department),
         api.getCommonPaymentQr(),
         user?.id ? api.getFacultyDashboardData(user.id) : Promise.resolve({ pendingSubjectTasks: [], assignedSubjects: [] }),
       ]);
+      const matchMyDept = (q: PaymentQrConfig) =>
+        Boolean(
+          (user?.department_id && q.department_id === user.department_id) ||
+            (user?.department &&
+              (q.department_name?.toLowerCase() === user.department.toLowerCase() ||
+                q.department_id?.toLowerCase() === user.department.toLowerCase()))
+        );
+      const myDeptQr =
+        allQrs.find((q) => (q.authority === 'department' || q.authority === 'academic') && matchMyDept(q)) ||
+        deptQr;
+      const myLabQr = allQrs.find((q) => q.authority === 'lab' && matchMyDept(q)) || null;
       setRequests(data);
       setPendingPayments(payQueue.pendingPayments);
       setReviewedPayments(payQueue.reviewedPayments);
-      setDepartmentQr(deptQr);
+      setDepartmentQr(myDeptQr);
+      setDeptLabQr(myLabQr);
       setCommonQr(instCommonQr);
       setTeachingPendingCount((teachingData as any).pendingSubjectTasks?.length || 0);
       setTeachingSubjectCount((teachingData as any).assignedSubjects?.length || 0);
@@ -176,6 +202,78 @@ export const HodDashboard: React.FC = () => {
       setNotificationMsg({ type: 'error', text: err.message || 'Failed to save Common Payment QR.' });
     } finally {
       setIsSavingCommonQr(false);
+    }
+  };
+
+  const handleDeptQrImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingDeptQr) return;
+    const validTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+    if (!validTypes.includes(file.type)) {
+      setNotificationMsg({ type: 'error', text: 'Please upload a valid QR image (PNG, JPEG, WebP, or SVG).' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setNotificationMsg({ type: 'error', text: 'QR image size must be 5MB or smaller.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setEditingDeptQr((prev) => (prev ? { ...prev, qr_image_url: reader.result as string, is_demo: false } : prev));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveDeptScopedQr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !editingDeptQr || !editingDeptQr.authority) return;
+    try {
+      setIsSavingDeptQr(true);
+      setNotificationMsg(null);
+      await api.savePaymentQr(
+        {
+          id: editingDeptQr.id,
+          authority: editingDeptQr.authority,
+          department_id: user.department_id || user.department,
+          department_name: user.department,
+          title: editingDeptQr.title || `${user.department} Payment QR`,
+          upi_id: editingDeptQr.upi_id || '',
+          account_details: editingDeptQr.account_details || '',
+          qr_image_url: editingDeptQr.qr_image_url || '',
+          payment_amount:
+            editingDeptQr.payment_amount !== undefined && String(editingDeptQr.payment_amount) !== ''
+              ? Number(editingDeptQr.payment_amount)
+              : undefined,
+          instructions: editingDeptQr.instructions || '',
+          is_active: editingDeptQr.is_active ?? true,
+        },
+        user.id
+      );
+      setEditingDeptQr(null);
+      setNotificationMsg({
+        type: 'success',
+        text: `${user.department} ${editingDeptQr.authority === 'lab' ? 'Lab' : 'Department'} QR saved successfully.`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setNotificationMsg({ type: 'error', text: err.message || 'Failed to save department QR.' });
+    } finally {
+      setIsSavingDeptQr(false);
+    }
+  };
+
+  const handleRemoveDeptScopedQr = async (qr: PaymentQrConfig) => {
+    if (!user) return;
+    try {
+      setNotificationMsg(null);
+      await api.removePaymentQr(qr.id, user.id);
+      setNotificationMsg({
+        type: 'success',
+        text: `Removed uploaded QR for "${qr.title}". Temporary Demo placeholder ("TEST QR – NOT VALID FOR PAYMENT") restored.`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setNotificationMsg({ type: 'error', text: err.message || 'Failed to remove QR.' });
     }
   };
 
@@ -397,6 +495,214 @@ export const HodDashboard: React.FC = () => {
 
       {activeTab === 'common_qr' && (
         <div className="space-y-6">
+          {/* Department & Department Lab QR Management (Strictly Scoped to This HOD's Department) */}
+          <div className="glass-panel rounded-3xl p-6 border border-purple-500/30 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
+                  <QrCode className="w-5 h-5 text-purple-400" />
+                  {user.department} — Department &amp; Lab Payment QRs
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Upload, replace, or remove your own department&apos;s QR code and Department Lab QR code. Central Accounts, Central Library, and other departments remain isolated.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                { label: `${user.department} Department QR`, authority: 'department' as const, qr: departmentQr },
+                { label: `${user.department} Lab QR`, authority: 'lab' as const, qr: deptLabQr },
+              ].map((slot) => {
+                const q = slot.qr;
+                const isDemo = Boolean(q && (q.is_demo || q.upi_id?.toLowerCase().endsWith('@test.invalid')));
+                const amt = q ? (q.payment_amount ?? q.default_amount) : undefined;
+                return (
+                  <div
+                    key={slot.authority}
+                    className={`p-4 rounded-2xl bg-slate-900/80 border flex flex-col justify-between space-y-3 ${
+                      isDemo ? 'border-amber-500/40' : 'border-slate-700/80'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-100">{slot.label}</span>
+                        {q && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              q.is_active
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                            }`}
+                          >
+                            {q.is_active ? 'ENABLED' : 'DISABLED'}
+                          </span>
+                        )}
+                      </div>
+                      {isDemo && (
+                        <div className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-extrabold text-center">
+                          {q?.demo_banner || 'TEST QR – NOT VALID FOR PAYMENT'}
+                        </div>
+                      )}
+                      {q ? (
+                        <div className="flex items-center gap-3">
+                          <div className="p-1.5 bg-white rounded-xl flex-shrink-0">
+                            {q.qr_image_url ? (
+                              <img src={q.qr_image_url} alt={slot.label} className="w-20 h-20 object-contain" />
+                            ) : (
+                              <QrCode className="w-12 h-12 text-slate-400" />
+                            )}
+                          </div>
+                          <div className="text-xs space-y-1 min-w-0">
+                            <p className="font-semibold text-slate-200 truncate">{q.title}</p>
+                            <p className="font-mono text-[11px] text-blue-300 truncate">{q.upi_id}</p>
+                            {amt !== undefined && amt > 0 && (
+                              <p className="font-mono text-[11px] text-emerald-400">
+                                Fine Amount: ₹ {Number(amt).toFixed(2)}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-400">Not configured yet.</p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                      {q && !isDemo && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDeptScopedQr(q)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-700/50 text-[11px] font-bold flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Remove QR
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingDeptQr(
+                            q && !isDemo
+                              ? q
+                              : {
+                                  id: q?.id,
+                                  authority: slot.authority,
+                                  department_id: user.department_id || user.department,
+                                  department_name: user.department,
+                                  title: `${user.department} ${slot.authority === 'lab' ? 'Lab' : 'Department'} Fee Desk`,
+                                  upi_id: '',
+                                  account_details: '',
+                                  qr_image_url: '',
+                                  payment_amount: q?.payment_amount,
+                                  instructions: '',
+                                  is_active: true,
+                                }
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold flex items-center gap-1"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        {q && !isDemo ? 'Replace / Edit QR' : 'Upload Actual QR'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {editingDeptQr && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+              <div className="w-full max-w-lg glass-panel rounded-2xl border border-purple-500/40 p-6 shadow-2xl space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-700">
+                  <h3 className="text-base font-bold text-slate-100">
+                    Manage {user.department} {editingDeptQr.authority === 'lab' ? 'Lab' : 'Department'} QR
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingDeptQr(null)}
+                    className="text-slate-400 hover:text-white"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveDeptScopedQr} className="space-y-3 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">Display Title *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editingDeptQr.title || ''}
+                      onChange={(e) => setEditingDeptQr({ ...editingDeptQr, title: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">UPI ID / VPA *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editingDeptQr.upi_id || ''}
+                      onChange={(e) => setEditingDeptQr({ ...editingDeptQr, upi_id: e.target.value })}
+                      placeholder="e.g. cit.dept@upi"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">Upload QR Image File</label>
+                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 space-y-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/20 text-purple-300 border border-purple-500/40 font-bold cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Choose QR Image</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={handleDeptQrImageUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        value={editingDeptQr.qr_image_url || ''}
+                        onChange={(e) => setEditingDeptQr({ ...editingDeptQr, qr_image_url: e.target.value })}
+                        placeholder="Uploaded image data URL..."
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 font-mono text-[11px]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">Instructions *</label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={editingDeptQr.instructions || ''}
+                      onChange={(e) => setEditingDeptQr({ ...editingDeptQr, instructions: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setEditingDeptQr(null)}
+                      className="px-4 py-2 text-slate-400 hover:text-white font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingDeptQr}
+                      className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold disabled:opacity-50"
+                    >
+                      {isSavingDeptQr ? 'Saving...' : 'Save Department QR'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
           <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-900/40 text-xs text-emerald-200 flex items-start gap-3">
             <QrCode className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
             <div>
@@ -623,9 +929,15 @@ export const HodDashboard: React.FC = () => {
                         <td className="p-4">
                           <p className="font-mono font-bold text-blue-300">{sub.request_code || sub.request_id}</p>
                           <p className="text-slate-400 text-[11px]">{sub.department || user.department}</p>
+                          {sub.subject_name && (
+                            <p className="text-[11px] text-amber-300 font-semibold mt-0.5">
+                              Subject: {sub.subject_name}
+                              {sub.faculty_name ? ` (${sub.faculty_name})` : ''}
+                            </p>
+                          )}
                         </td>
                         <td className="p-4 font-mono font-bold text-emerald-400 text-sm">
-                          ₹ {sub.amount.toFixed(2)}
+                          {typeof sub.amount === 'number' && sub.amount > 0 ? `₹ ${sub.amount.toFixed(2)}` : 'Receipt Uploaded'}
                         </td>
                         <td className="p-4 font-mono text-slate-300">
                           {sub.transaction_reference || 'N/A'}
